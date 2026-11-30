@@ -34,7 +34,7 @@ housing_charts <- housing_widgets(nyc, housing)
 housing_author <- "王韬涵 / 2430026200"
 charts <- list(housing_charts, noise_widgets(nyc, b3), safety_widgets(nyc),
                tradeoff_widgets(nyc), profile_widgets(nyc))
-stopifnot(identical(lengths(charts), c(7L, 8L, 8L, 6L, 10L)))
+stopifnot(length(charts) == 5L, identical(lengths(charts), c(7L, 8L, 8L, 6L, 8L)))
 dp <- attr(charts[[4]], "summary")
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
 qa_noise <- nyc$audit[source == "311 noise"]
@@ -501,7 +501,7 @@ charts[[4]][[6]]
 
 <p class="nyc-note">`r sprintf("%.0f", 100 * dp$night_share_of_gap)`% of the total hourly difference falls inside the 22:00-05:59 window used for the rate; the rest is concentrated in the late evening. Hourly counts are 311 requests recorded in 2024, not measured noise levels.</p>
 
-Profiles {#profiles data-orientation=rows}
+WeiyeXu · 2430026242 {#weiyexu-2430026242 data-orientation=rows}
 ==========================================
 
 <p class="nyc-note"><strong>Analyst: Weiye Xu · Student ID: 2430026242</strong> — Multi-dimensional tract profiles and same-budget preference turnover across `r show_n(num_profiles)` NYC census tracts.</p>
@@ -544,7 +544,7 @@ charts[[5]][[2]]
 
 :::
 
-<p class="nyc-note"><strong>Readout:</strong> Profile 1 dominates the Bronx (70.8%), Profile 2 covers 89.6% of Staten Island, Profile 3 leads Brooklyn (41.1%), and Profile 4 concentrates in Manhattan (34.5%, with 0% Profile 2).</p>
+<p class="nyc-note"><strong>Readout:</strong> Profile 1 dominates the Bronx (70.8%), Profile 2 covers 89.6% of Staten Island, Profile 3 leads Brooklyn (41.0%), and Profile 4 concentrates in Manhattan (34.5%, with 0% Profile 2).</p>
 
 Row
 ------------------------------------------
@@ -613,7 +613,7 @@ charts[[5]][[6]]
 
 :::
 
-<p class="nyc-note"><strong>Readout:</strong> Overlap concentrates between P2 &lt;-&gt; P3 (140 tracts, 36.0% of the blurry zone) and P1 &lt;-&gt; P3 (113 tracts), whereas P2 &lt;-&gt; P4 has only 5 boundary tracts.</p>
+<p class="nyc-note"><strong>Readout:</strong> Overlap concentrates between P2 &lt;-&gt; P3 (135 tracts, 34.7% of the blurry zone) and P1 &lt;-&gt; P3 (107 tracts), whereas P2 &lt;-&gt; P4 has only 7 boundary tracts.</p>
 
 ```{r group-sensitivity, results='asis'}
 model_check <- copy(nyc$model_check)
@@ -689,33 +689,6 @@ Row
 ```{r e-turnover-table}
 turnover_explorer_table(nyc, budget_cap = 2000, top_n = 100L)
 ```
-
-Row
-------------------------------------------
-
-### E3 · Custom preference weights
-
-<div class="nyc-controls" id="e-presets"><button value="equal" type="button">Equal weights</button><button value="quiet" type="button">Quiet priority</button><button value="rail" type="button">Rail priority</button></div><div class="nyc-weights"><label for="w-cost">Lower rent <output id="v-cost">25%</output><input id="w-cost" type="range" min="0" max="100" value="25"></label><label for="w-quiet">Fewer night reports <output id="v-quiet">25%</output><input id="w-quiet" type="range" min="0" max="100" value="25"></label><label for="w-reports">Fewer NYPD reports <output id="v-reports">25%</output><input id="w-reports" type="range" min="0" max="100" value="25"></label><label for="w-rail">Closer rail <output id="v-rail">25%</output><input id="w-rail" type="range" min="0" max="100" value="25"></label></div>
-
-::: {.nyc-viz}
-
-```{r chart-5-9}
-charts[[5]][[9]]
-```
-
-:::
-
-### E3 · Rank changes from equal weights
-
-<div class="nyc-controls"><output id="e-rank-status" aria-live="polite"></output></div>
-
-::: {.nyc-viz}
-
-```{r chart-5-10}
-charts[[5]][[10]]
-```
-
-:::
 
 ```{r interactivity, results='asis'}
 types <- c("All types", noise_types)

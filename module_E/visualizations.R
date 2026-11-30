@@ -390,38 +390,10 @@ profile_widgets <- function(d) {
     x_options = list(categoryorder = "array", categoryarray = all_scen_labels, tickangle = -10)
   )
 
-  # --- E3.3 & E3.4: Interactive Weight Sliders & Rank-Shift Slope (Tab 2) ---
-  p[, overall := (cost + quiet + reports + rail) / 4]
-  top8 <- p[order(-overall, GEOID)][1:8]
-  rank_fig <- plotly::plot_ly(
-    type = "bar", orientation = "h", x = top8$overall, y = top8$label,
-    marker = list(color = unname(boro_colors[top8$borough])),
-    text = sprintf("%.1f", top8$overall), textposition = "auto",
-    hovertemplate = "%{y}<br>Score %{x:.1f}<extra></extra>"
-  )
-  rank_fig <- finish(
-    rank_fig, "e-ranking", "Weighted percentile score (0-100)", "", FALSE, left = 166,
-    y_options = list(autorange = "reversed"), x_options = list(range = c(0, 100))
-  )
-
-  slope_fig <- plotly::plot_ly()
-  for (i in 1:8) {
-    slope_fig <- plotly::add_trace(
-      slope_fig, type = "scatter", mode = "lines+markers", x = c(1, 2), y = c(i, i),
-      name = top8$label[i], line = list(color = unname(boro_colors[top8$borough[i]]), width = 2),
-      hovertemplate = "Rank %{y}<extra>%{fullData.name}</extra>"
-    )
-  }
-  slope_fig <- finish(
-    slope_fig, "e-rank-shifts", "", "Rank (1 is highest)", FALSE,
-    x_options = list(tickvals = c(1, 2), ticktext = c("Equal weights", "Your weights"), range = c(0.8, 2.2))
-  )
-
   list(
     map, boro_fig, pca_fig,
     centers_fig, fit_fig, boundary_fig,
-    turnover_fig, boro_shift_fig,
-    rank_fig, slope_fig
+    turnover_fig, boro_shift_fig
   )
 }
 

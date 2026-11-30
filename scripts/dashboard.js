@@ -107,67 +107,9 @@ window.HTMLWidgets.addPostRenderHandler(function () {
   }
 
   const dimensions = ['cost', 'quiet', 'reports', 'rail'];
-  const preferences = {
-    equal: [25, 25, 25, 25],
-    quiet: [20, 60, 10, 10],
-    rail: [20, 10, 10, 60]
-  };
   const score = (row, weights) => dimensions.reduce((sum, key, i) => sum + row[key] * weights[i], 0);
   const order = (a, b) => b.score - a.score || a.GEOID.localeCompare(b.GEOID);
   const profiles = payload.profiles;
-  const baseline = profiles.map(row => ({ ...row, score: score(row, [.25, .25, .25, .25]) })).sort(order);
-  const baselineRank = new Map(baseline.map((row, i) => [row.GEOID, i + 1]));
-  const rankPlot = byId('e-ranking');
-  const slope = byId('e-rank-shifts');
-  let pending = null;
-
-  function showRank() {
-    const values = dimensions.map(key => Number(byId('w-' + key).value));
-    const sum = values.reduce((a, b) => a + b, 0);
-    const weights = sum > 0 ? values.map(v => v / sum) : [.25, .25, .25, .25];
-    dimensions.forEach((key, i) => { byId('v-' + key).textContent = (100 * weights[i]).toFixed(1) + '%'; });
-    const current = profiles.map(row => ({ ...row, score: score(row, weights) })).sort(order).slice(0, 8);
-    const earlier = current.map(row => baselineRank.get(row.GEOID));
-    const colors = current.map(row => payload.colors[row.borough]);
-    Plotly.update(rankPlot, {
-      x: [current.map(row => row.score)],
-      y: [current.map(row => row.label)],
-      text: [current.map(row => row.score.toFixed(1))],
-      customdata: [current.map(row => `Rent $${row.rent.toLocaleString('en-US')}<br>Night requests/1,000: ${row.night_rate.toFixed(1)}<br>Rail: ${Math.round(row.station_m)} m`)],
-      hovertemplate: '%{y}<br>Score %{x:.1f}<br>%{customdata}<extra></extra>',
-      'marker.color': [colors]
-    }, {
-      'yaxis.categoryorder': 'array',
-      'yaxis.categoryarray': current.map(row => row.label),
-      'yaxis.autorange': 'reversed'
-    });
-    const maximum = Math.max(...earlier, 8);
-    Plotly.update(slope, {
-      y: earlier.map((value, i) => [value, i + 1]),
-      name: current.map(row => row.label),
-      'line.color': colors,
-      'marker.color': colors
-    }, {
-      'yaxis.type': maximum > 60 ? 'log' : 'linear',
-      'yaxis.autorange': 'reversed',
-      'yaxis.title.text': maximum > 60 ? 'Rank (log scale)' : 'Rank'
-    });
-    const same = earlier.filter(rank => rank <= 8).length;
-    byId('e-rank-status').textContent = `${same} of 8 tracts also appear in the equal-weight shortlist`;
-  }
-
-  function scheduleRank() {
-    if (pending !== null) cancelAnimationFrame(pending);
-    pending = requestAnimationFrame(() => { pending = null; showRank(); });
-  }
-  dimensions.forEach(key => byId('w-' + key).addEventListener('input', scheduleRank));
-  byId('e-presets').addEventListener('click', event => {
-    const weights = preferences[event.target.value];
-    if (!weights) return;
-    dimensions.forEach((key, i) => { byId('w-' + key).value = weights[i]; });
-    scheduleRank();
-  });
-  showRank();
 
   // --- Module E3: Same-budget preference switching & turnover ---------------
   const budgetSelect = byId('e-budget-cap');

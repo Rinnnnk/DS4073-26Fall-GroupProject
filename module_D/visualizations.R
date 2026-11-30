@@ -79,7 +79,13 @@ pair_summary <- function(d) {
   wide <- dcast(hour, hour ~ GEOID, value.var = "rate")
   gap <- abs(wide[[2]] - wide[[3]])
   night_hours <- c(22L, 23L, 0:5)
+  sweep <- data.table::rbindlist(lapply(seq(25, 250, by = 25), function(w) {
+    q <- pair_gaps(d, w)$night_gap
+    data.table::data.table(window = w, pairs = length(q), median = median(q),
+      p75 = as.numeric(quantile(q, .75)), p90 = as.numeric(quantile(q, .9)))
+  }))
   list(
+    sweep = sweep,
     pairs = p, thresholds = bands, example = example, example_rows = ex_rows,
     n_pairs = nrow(p), tracts = uniqueN(c(p$a, p$b)),
     night_median = median(p$night_gap), night_p90 = as.numeric(quantile(p$night_gap, .9)),
@@ -161,6 +167,11 @@ tradeoff_widgets <- function(d) {
   gaps <- plotly::add_markers(gaps, x = reach$x, y = reach$y, showlegend = FALSE,
     hoverinfo = "skip",
     marker = list(color = reach$color, size = 9, line = list(color = "#FFFFFF", width = 1)))
+  rug <- quantile(s$pairs$night_gap, probs = seq(0.005, 0.995, length.out = 320))
+  rug <- pmax(rug, 0.02) / median(s$pairs$night_gap)
+  gaps <- plotly::add_trace(gaps, x = rug, y = rep(0, length(rug)), type = "scatter",
+    mode = "markers", showlegend = FALSE, hoverinfo = "skip",
+    marker = list(color = "rgba(35,72,95,0.35)", size = 5, symbol = "line-ns-open"))
   gaps <- finish(gaps, "d-pair-gaps", "Gap within the pair, relative to the typical gap",
     "Share of pairs at or below", TRUE, left = 84, bottom = 74,
     x_options = list(type = "log", range = c(-1.8, 2.2),
@@ -177,43 +188,40 @@ tradeoff_widgets <- function(d) {
       text = "1x = the typical gap for that indicator", showarrow = FALSE,
       xanchor = "left", font = list(size = 10, color = muted))))
 
-  # D2 chart 2: does moving the rent window change the answer.
-  # One line per quantile, drawn across the three windows. Flat lines mean the
-  # result does not depend on where the $100 cut is placed.
-  qs <- list(
-    list(name = "90th percentile", at = "night_p90", color = navy),
-    list(name = "75th percentile", at = "night_p75", color = teal),
-    list(name = "Median", at = "night_median", color = "#50917D"))
-  stable <- plotly::plot_ly()
-  for (q in qs) {
-    stable <- plotly::add_trace(stable, x = s$thresholds$threshold, y = s$thresholds[[q$at]],
-      type = "scatter", mode = "lines+markers", name = q$name,
+  # D2 chart 2: sweep the rent window from $25 to $250. The quantiles stay put while the
+  # number of qualifying pairs grows, so the result does not depend on where the cut sits.
+  sweep <- plotly::plot_ly(s$sweep, x = ~window)
+  sweep <- plotly::add_bars(sweep, y = ~pairs / 1000, name = "Pairs (thousands)", yaxis = "y2",
+    marker = list(color = "rgba(201,162,39,0.45)", line = list(width = 0)),
+    hovertemplate = "$%{x} window<br>%{y:.0f} thousand pairs<extra></extra>")
+  for (q in list(list(name = "90th percentile", at = "p90", color = navy),
+                 list(name = "75th percentile", at = "p75", color = teal),
+                 list(name = "Median", at = "median", color = "#3F7A6A"))) {
+    sweep <- plotly::add_lines(sweep, y = s$sweep[[q$at]], name = q$name, yaxis = "y",
       line = list(color = q$color, width = 2.2),
-      marker = list(color = q$color, size = 9, line = list(color = "#FFFFFF", width = 1.2)),
+      marker = list(color = q$color, size = 7, line = list(color = "#FFFFFF", width = 1.2)),
       hovertemplate = paste0(q$name, "<br>$%{x} window<br>%{y:.1f} requests per 1,000<extra></extra>"))
   }
-  qcols <- c("night_median", "night_p75", "night_p90")
-  flat <- as.matrix(s$thresholds[, ..qcols])
-  widest <- max(abs(flat - flat[1, ][col(flat)]))
-  stable <- finish(stable, "d-pair-threshold", "Rent difference allowed inside the pair ($)",
-    "Night-report gap within the pair", TRUE, left = 84, bottom = 74,
-    x_options = list(tickvals = c(50, 100, 150), ticktext = c("$50", "$100", "$150"),
-                     range = c(20, 180)),
-    y_options = list(rangemode = "tozero"),
-    annotations = list(list(x = 100, y = max(s$thresholds$night_p90) * 1.06,
-      text = sprintf("Every line is flat: moving the window from $50 to $150 shifts a quantile by under %.2f requests per 1,000",
-                     widest),
-      showarrow = FALSE, font = list(size = 10.5, color = muted))))
+  sweep <- finish(sweep, "d-pair-threshold", "Largest rent difference inside a pair ($)",
+    "Night-report gap within the pair", TRUE, left = 76, bottom = 62,
+    x_options = list(tickvals = seq(25, 250, 25), ticktext = paste0("$", seq(25, 250, 25))),
+    yaxis2 = list(overlaying = "y", side = "right", title = "Pairs (thousands)",
+                  showgrid = FALSE, rangemode = "tozero", automargin = TRUE))
 
   # D3 chart 1: put the chosen pair back into the full distribution.
   base <- ecdf_points(s$pairs$night_gap)
   base[, x := pmax(x, 0.05)]
   rank <- plotly::add_lines(plotly::plot_ly(), x = base$x, y = base$y, name = "All qualifying pairs",
     line = list(color = teal, width = 2.4), hoverinfo = "skip")
+  rug <- quantile(s$pairs$night_gap, probs = seq(0.004, 0.996, length.out = 340))
+  rank <- plotly::add_trace(rank, x = rug, y = rep(0, length(rug)), type = "scatter",
+    mode = "markers", showlegend = FALSE, hoverinfo = "skip",
+    marker = list(color = "rgba(33,111,112,0.32)", size = 5, symbol = "line-ns-open"))
   rank <- plotly::add_markers(rank, x = s$example$night_gap, y = s$example_night_pct / 100,
     name = "Illustrative pair", marker = list(color = clay, size = 13, symbol = "diamond",
     line = list(color = "#FFFFFF", width = 1.5)),
     hovertemplate = paste0(s$example$a, " vs ", s$example$b, "<br>gap %{x:.1f}<br>%{y:.0%} percentile<extra></extra>"))
+  top <- max(base$x) * 1.15
   rank <- finish(rank, "d-pair-rank", "Night-report gap within the pair (log scale)",
     "Share of pairs at or below", TRUE, left = 84, bottom = 74,
     x_options = list(type = "log", range = c(-0.6, 3.2),
@@ -223,7 +231,14 @@ tradeoff_widgets <- function(d) {
       y0 = 0, y1 = s$example_night_pct / 100, line = list(color = clay, dash = "dot", width = 1.4))),
     annotations = list(list(x = s$example$night_gap, y = s$example_night_pct / 100,
       text = paste(ordinal(s$example_night_pct), "percentile"), showarrow = FALSE,
-      xanchor = "left", yanchor = "bottom", xshift = 8, font = list(size = 11, color = clay))))
+      xanchor = "left", yanchor = "bottom", xshift = 8, font = list(size = 11, color = clay)),
+      list(x = s$example$night_gap * 1.25, y = 0.30, text = sprintf("%.0f%% of pairs are wider",
+       100 - s$example_night_pct), showarrow = FALSE, xanchor = "left",
+       font = list(size = 10, color = muted))),
+    shapes = list(list(type = "line", x0 = s$example$night_gap, x1 = s$example$night_gap,
+      y0 = 0, y1 = s$example_night_pct / 100, line = list(color = clay, dash = "dot", width = 1.4)),
+      list(type = "rect", x0 = s$example$night_gap, x1 = top, y0 = 0, y1 = 1,
+        fillcolor = "rgba(179,95,73,0.07)", line = list(width = 0), layer = "below")))
 
   # D3 chart 2: where in the day the two tracts actually differ.
   rows <- s$example_rows
@@ -238,8 +253,19 @@ tradeoff_widgets <- function(d) {
   clock <- plotly::plot_ly()
   clock <- plotly::add_trace(clock, x = c(wide$hour, rev(wide$hour)),
     y = c(upper, rev(lower)), type = "scatter", mode = "lines", fill = "toself",
-    fillcolor = "rgba(179,95,73,0.16)", line = list(width = 0),
+    fillcolor = "rgba(179,95,73,0.10)", line = list(width = 0),
     hoverinfo = "skip", showlegend = FALSE, name = "Differences")
+  late <- wide$hour >= 22 | wide$hour < 6
+  for (grp in c(TRUE, FALSE)) {
+    idx <- which(late == grp)
+    clock <- plotly::add_segments(clock, x = wide$hour[idx], xend = wide$hour[idx],
+      y = lower[idx], yend = upper[idx], showlegend = FALSE, hoverinfo = "skip",
+      line = list(color = if (grp) "rgba(179,95,73,0.60)" else "rgba(35,72,95,0.26)", width = 2.4))
+  }
+  peak <- wide[which.max(upper - lower)]
+  clock <- plotly::add_annotations(clock, x = peak$hour, y = max(upper[peak$hour + 1], 0) * 1.03,
+    text = sprintf("widest at %02d:00", peak$hour), showarrow = FALSE, yanchor = "bottom",
+    font = list(size = 10, color = clay))
   for (i in seq_len(nrow(rows))) {
     sub <- hour[GEOID == rows$GEOID[i]][order(hour)]
     clock <- plotly::add_lines(clock, x = sub$hour, y = sub$rate,
@@ -254,9 +280,9 @@ tradeoff_widgets <- function(d) {
            fillcolor = "rgba(35,72,95,0.07)", layer = "below"),
       list(type = "rect", x0 = 22, x1 = 24, y0 = 0, y1 = 1, yref = "paper", line = list(width = 0),
            fillcolor = "rgba(35,72,95,0.07)", layer = "below")),
-    annotations = list(list(x = 14, y = 1.02, yref = "paper", text = "Shaded: 22:00-05:59",
+    annotations = list(list(x = 14, y = 1.02, yref = "paper", text = "Shaded: 22:00-05:59  ·  bars: hourly gap",
       showarrow = FALSE, font = list(size = 10.5, color = muted))))
-  out <- list(quad, map, gaps, stable, rank, clock)
+  out <- list(quad, map, gaps, sweep, rank, clock)
   attr(out, "summary") <- s
   out
 }

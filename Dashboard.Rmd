@@ -410,7 +410,7 @@ charts[[4]][[3]]
 
 <p class="nyc-note">Each gap is divided by its own median, so 1x is typical.</p>
 
-### D2 · Does the rent window change the answer?
+### D2 · Does a wider rent window change the answer?
 
 ::: {.nyc-viz}
 
@@ -420,7 +420,7 @@ charts[[4]][[4]]
 
 :::
 
-<p class="nyc-note">$50, $100 and $150 windows give the same curves.</p>
+<p class="nyc-note">Same quantiles from $25 to $250, while the pairs grow from 23,000 to 206,000.</p>
 
 Row
 ------------------------------------------

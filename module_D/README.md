@@ -21,6 +21,7 @@
 
 - 配对：`pair_gaps(d, threshold)` 在同一个 `borough` 内自连接，保留 `a < b` 保证每对只出现一次；排除 `is_top_coded(rent)`（ACS 里 3501 代表 $3,500+，真实差距未知）。
 - 夜间：沿用 `scripts/prepare.R` 的窗口 `hour >= 22 | hour < 6`，与全站一致。
+- 静态版（用于 PPT）：`Rscript module_D/make_deck_figures.R`，输出六张 PNG 到 `module_D/figures/`；dashboard 用交互版，两者数字一致。
 - 三条 ECDF 把各自的差距除以该指标自己的中位数（1 倍 = 该指标的典型差距），因为"每千人举报数"和"米"不能放在同一条原始坐标轴上；图例与悬停仍给出原始中位数。
 - 选例：`pick_example()` 取夜间差距最接近 90 分位、站距差距落在四分位区间内、双方租金在 $1,200–2,600 之间的一对——代表性优先，不取极端值。
 - 页面正文的数字来自 `dp <- attr(charts[[4]], "summary")`，即 `pair_summary()` 的返回值，所以图和字不会各说一套；`scripts/analysis.R` 未改动。

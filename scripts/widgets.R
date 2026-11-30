@@ -35,8 +35,7 @@ points_by <- function(tbl, x, y, group, colors, detail) {
   fig
 }
 
-geo_map <- function(d, id, value, title, labels, bins = NULL, groups = NULL, stations = FALSE, linked = NULL,
-                     palette = NULL) {
+geo_map <- function(d, id, value, title, labels, bins = NULL, groups = NULL, stations = FALSE, linked = NULL) {
   # Use the bundled geometry for a fully offline map.
   p <- d$shapes
   values <- unname(value[p$geoid])
@@ -44,7 +43,7 @@ geo_map <- function(d, id, value, title, labels, bins = NULL, groups = NULL, sta
   palette <- if (!is.null(groups)) {
     leaflet::colorFactor(unname(groups), levels = names(groups), na.color = filled)
   } else if (!is.null(bins)) {
-    leaflet::colorBin(if (is.null(palette)) c("#E5F2EE", "#B9D9CC", "#75AEA5", "#327B7A", "#13434F") else palette,
+    leaflet::colorBin(c("#E5F2EE", "#B9D9CC", "#75AEA5", "#327B7A", "#13434F"),
                       bins = bins, domain = values, na.color = filled)
   } else {
     leaflet::colorNumeric(c("#E4F1EC", "#8EBEB4", "#174B5C"), domain = values, na.color = filled)

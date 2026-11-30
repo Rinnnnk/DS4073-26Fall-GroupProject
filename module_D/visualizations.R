@@ -104,14 +104,6 @@ pair_summary <- function(d) {
   )
 }
 
-# High-contrast palettes, matched to the slide deck.
-quad_colors <- c(
-  "Lower rent / fewer reports" = "#4A7BA7",
-  "Lower rent / more reports" = "#C0552B",
-  "Higher rent / fewer reports" = "#1E8449",
-  "Higher rent / more reports" = "#7D3C98")
-map_palette <- c("#FBEDE7", "#F0B79E", "#D97B4F", "#B5432B", "#7A2A18")
-
 # High-contrast series colours, matched to the slide deck.
 d_blue <- "#1B4F72"
 d_orange <- "#C0552B"
@@ -149,8 +141,7 @@ tradeoff_widgets <- function(d) {
     sprintf("%.1f", d$tr$night_rate[hit]), " late-night requests per 1,000<br>",
     "Largest same-rent gap: ", sprintf("%.1f", mg$gap), " vs ", mg$partner), mg$GEOID)
   map <- geo_map(d, "d-quad-map", gap_value, "Largest late-night gap within a $100 rent band",
-                 gap_label, bins = c(0, 10, 25, 50, 100, Inf), linked = "d-quadrant",
-                 palette = map_palette)
+                 gap_label, bins = c(0, 10, 25, 50, 100, Inf), linked = "d-quadrant")
 
   # D2 chart 1: how wide are the three gaps among same-borough, similar-rent pairs.
   # Requests per 1,000 and metres cannot share a raw axis, so each gap is divided

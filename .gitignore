@@ -1,2 +1,7 @@
-# Rendered slide figures are rebuilt by module_D/make_deck_figures.R
+# Rendered Part D figures are rebuilt by module_D/make_deck_figures.R
 module_D/figures/
+
+# Presentation decks are handed in separately, not tracked here
+*.pptx
+~$*
+*.pptx.tmp

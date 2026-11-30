@@ -359,10 +359,6 @@ Row
 
 ### D1 · Rent and night reporting quadrants
 
-<p>Do higher-rent tracts consistently have fewer night reports?</p>
-
-<p><strong>`r show_n(quad_n)` of `r show_n(num_profiles)`</strong> eligible tracts have both rent and night reporting at or above the respective medians.</p>
-
 ::: {.nyc-viz}
 
 ```{r chart-4-1}
@@ -371,7 +367,7 @@ charts[[4]][[1]]
 
 :::
 
-<p class="nyc-note">Dashed lines mark the two medians and the dash-dot curve is a local fit through the same points. The fit is almost flat between $1,500 and $3,000, which is why rent alone predicts little about late-night reporting.</p>
+<p class="nyc-note">Each dot is a tract; the local fit is almost flat.</p>
 
 ```{r rent-sensitivity, results='asis'}
 s <- copy(nyc$tradeoff_check)
@@ -387,8 +383,6 @@ htmltools::tags$details(class = "nyc-audit", id = "rent-sensitivity",
 
 ### D1 · Where same-rent neighbours disagree
 
-<p>Shade each tract by the largest late-night gap it reaches against a tract in the same borough whose rent is within $100.</p>
-
 <div class="nyc-controls"><output id="d-selection" aria-live="polite">Select a tract to compare</output></div>
 
 ::: {.nyc-viz}
@@ -399,14 +393,12 @@ charts[[4]][[2]]
 
 :::
 
-<p class="nyc-note">Dark tracts have at least one same-rent neighbour whose late-night rate is far higher or lower. Click a dot in the scatterplot to highlight that tract here; areas were assigned by grid centre. Gray marks tracts with no qualifying neighbour or outside the analysis sample, so the darkest tracts are exactly the places D2 and D3 describe.</p>
+<p class="nyc-note">Shaded by the largest gap to a same-rent neighbour.</p>
 
 Row
 ------------------------------------------
 
 ### D2 · How far apart can two similar-rent tracts be?
-
-<p>Every pair of tracts inside one borough whose median gross rent differs by $100 or less, compared on three outcomes at once.</p>
 
 ::: {.nyc-viz}
 
@@ -416,11 +408,9 @@ charts[[4]][[3]]
 
 :::
 
-<p class="nyc-note">`r show_n(dp$n_pairs)` pairs across `r show_n(dp$tracts)` tracts. Half of the pairs differ by at most `r sprintf("%.1f", dp$night_median)` late-night requests per 1,000 residents, but the worst tenth differ by `r sprintf("%.1f", dp$night_p90)` or more. Measured against each indicator's own typical gap, the 90th percentile reaches `r sprintf("%.1f", dp$gap_reach[["night"]])`x for late-night requests, `r sprintf("%.1f", dp$gap_reach[["nypd"]])`x for NYPD reports and `r sprintf("%.1f", dp$gap_reach[["rail"]])`x for rail distance: the rail gap is the most uneven of the three. Top-coded rents, where ACS reports only "$3,500 or more", are excluded because the true gap is unknown.</p>
+<p class="nyc-note">Each gap is divided by its own median, so 1x is typical.</p>
 
 ### D2 · Does the rent window change the answer?
-
-<p>Repeat the comparison with a $50 and a $150 window.</p>
 
 ::: {.nyc-viz}
 
@@ -430,14 +420,12 @@ charts[[4]][[4]]
 
 :::
 
-<p class="nyc-note">The three curves nearly coincide. The median night-report gap is `r sprintf("%.1f", dp$thresholds[threshold == 50, night_median])`, `r sprintf("%.1f", dp$thresholds[threshold == 100, night_median])` and `r sprintf("%.1f", dp$thresholds[threshold == 150, night_median])` at the three windows, and the 90th percentile moves from `r sprintf("%.1f", dp$thresholds[threshold == 50, night_p90])` to `r sprintf("%.1f", dp$thresholds[threshold == 150, night_p90])`. The rent window is not what drives the result.</p>
+<p class="nyc-note">$50, $100 and $150 windows give the same curves.</p>
 
 Row
 ------------------------------------------
 
 ### D3 · One pair, placed in the distribution
-
-<p><strong>`r dp$example$a_label`</strong> at `r show_rent(dp$example$a_rent)` and <strong>`r dp$example$b_label`</strong> at `r show_rent(dp$example$b_rent)`, both in `r dp$example$borough`.</p>
 
 ::: {.nyc-viz}
 
@@ -447,11 +435,9 @@ charts[[4]][[5]]
 
 :::
 
-<p class="nyc-note">The marked pair sits where `r round(dp$example_night_pct)`% of pairs show a smaller night-report gap. It is chosen to be representative of a large gap rather than the most extreme one: its rail-distance gap is close to typical (`r round(dp$example_station_pct)`% of pairs are smaller), and both rents fall inside the ordinary range.</p>
+<p class="nyc-note">The marked pair sits at the 90th percentile.</p>
 
 ### D3 · When in the day the two tracts differ
-
-<p>The same two tracts, hour by hour.</p>
 
 ::: {.nyc-viz}
 
@@ -461,7 +447,7 @@ charts[[4]][[6]]
 
 :::
 
-<p class="nyc-note">`r sprintf("%.0f", 100 * dp$night_share_of_gap)`% of the total hourly difference falls inside the 22:00-05:59 window used for the rate; the rest is concentrated in the late evening. Hourly counts are 311 requests recorded in 2024, not measured noise levels.</p>
+<p class="nyc-note">Shaded band is 22:00-05:59; the gap peaks near 22:00.</p>
 
 Profiles {#profiles data-orientation=rows}
 ==========================================

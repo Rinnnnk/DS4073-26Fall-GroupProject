@@ -104,6 +104,12 @@ pair_summary <- function(d) {
   )
 }
 
+# High-contrast series colours, matched to the slide deck.
+d_blue <- "#1B4F72"
+d_orange <- "#C0552B"
+d_green <- "#1E8449"
+d_purple <- "#7D3C98"
+
 tradeoff_widgets <- function(d) {
   s <- pair_summary(d)
   p <- copy(d$profile)
@@ -143,11 +149,11 @@ tradeoff_widgets <- function(d) {
   # the curves can be compared on shape alone; the legend keeps the raw medians.
   measures <- list(
     list(name = "Night requests / 1,000", unit = "", values = s$pairs$night_gap,
-         color = teal, raw = sprintf("%.1f", s$night_median)),
+         color = d_blue, raw = sprintf("%.1f", s$night_median)),
     list(name = "NYPD reports / 1,000", unit = "", values = s$pairs$nypd_gap,
-         color = clay, raw = sprintf("%.1f", s$nypd_median)),
+         color = d_orange, raw = sprintf("%.1f", s$nypd_median)),
     list(name = "Rail distance (m)", unit = "", values = s$pairs$station_gap,
-         color = navy, raw = sprintf("%.0f", s$station_median)))
+         color = d_green, raw = sprintf("%.0f", s$station_median)))
   gaps <- plotly::plot_ly()
   for (m in measures) {
     med <- median(m$values)
@@ -194,9 +200,9 @@ tradeoff_widgets <- function(d) {
   sweep <- plotly::add_bars(sweep, y = ~pairs / 1000, name = "Pairs (thousands)", yaxis = "y2",
     marker = list(color = "rgba(201,162,39,0.45)", line = list(width = 0)),
     hovertemplate = "$%{x} window<br>%{y:.0f} thousand pairs<extra></extra>")
-  for (q in list(list(name = "90th percentile", at = "p90", color = navy),
-                 list(name = "75th percentile", at = "p75", color = teal),
-                 list(name = "Median", at = "median", color = "#3F7A6A"))) {
+  for (q in list(list(name = "90th percentile", at = "p90", color = d_blue),
+                 list(name = "75th percentile", at = "p75", color = d_orange),
+                 list(name = "Median", at = "median", color = d_green))) {
     sweep <- plotly::add_lines(sweep, y = s$sweep[[q$at]], name = q$name, yaxis = "y",
       line = list(color = q$color, width = 2.2),
       marker = list(color = q$color, size = 7, line = list(color = "#FFFFFF", width = 1.2)),
@@ -212,13 +218,13 @@ tradeoff_widgets <- function(d) {
   base <- ecdf_points(s$pairs$night_gap)
   base[, x := pmax(x, 0.05)]
   rank <- plotly::add_lines(plotly::plot_ly(), x = base$x, y = base$y, name = "All qualifying pairs",
-    line = list(color = teal, width = 2.4), hoverinfo = "skip")
+    line = list(color = d_blue, width = 2.4), hoverinfo = "skip")
   rug <- quantile(s$pairs$night_gap, probs = seq(0.004, 0.996, length.out = 340))
   rank <- plotly::add_trace(rank, x = rug, y = rep(0, length(rug)), type = "scatter",
     mode = "markers", showlegend = FALSE, hoverinfo = "skip",
     marker = list(color = "rgba(33,111,112,0.32)", size = 5, symbol = "line-ns-open"))
   rank <- plotly::add_markers(rank, x = s$example$night_gap, y = s$example_night_pct / 100,
-    name = "Illustrative pair", marker = list(color = clay, size = 13, symbol = "diamond",
+    name = "Illustrative pair", marker = list(color = d_orange, size = 13, symbol = "diamond",
     line = list(color = "#FFFFFF", width = 1.5)),
     hovertemplate = paste0(s$example$a, " vs ", s$example$b, "<br>gap %{x:.1f}<br>%{y:.0%} percentile<extra></extra>"))
   top <- max(base$x) * 1.15
@@ -228,15 +234,15 @@ tradeoff_widgets <- function(d) {
                      tickvals = c(0.5, 1, 2, 5, 10, 25, 50, 100),
                      ticktext = c("0.5", "1", "2", "5", "10", "25", "50", "100")),
     shapes = list(list(type = "line", x0 = s$example$night_gap, x1 = s$example$night_gap,
-      y0 = 0, y1 = s$example_night_pct / 100, line = list(color = clay, dash = "dot", width = 1.4))),
+      y0 = 0, y1 = s$example_night_pct / 100, line = list(color = d_orange, dash = "dot", width = 1.4))),
     annotations = list(list(x = s$example$night_gap, y = s$example_night_pct / 100,
       text = paste(ordinal(s$example_night_pct), "percentile"), showarrow = FALSE,
-      xanchor = "left", yanchor = "bottom", xshift = 8, font = list(size = 11, color = clay)),
+      xanchor = "left", yanchor = "bottom", xshift = 8, font = list(size = 11, color = d_orange)),
       list(x = s$example$night_gap * 1.25, y = 0.30, text = sprintf("%.0f%% of pairs are wider",
        100 - s$example_night_pct), showarrow = FALSE, xanchor = "left",
        font = list(size = 10, color = muted))),
     shapes = list(list(type = "line", x0 = s$example$night_gap, x1 = s$example$night_gap,
-      y0 = 0, y1 = s$example_night_pct / 100, line = list(color = clay, dash = "dot", width = 1.4)),
+      y0 = 0, y1 = s$example_night_pct / 100, line = list(color = d_orange, dash = "dot", width = 1.4)),
       list(type = "rect", x0 = s$example$night_gap, x1 = top, y0 = 0, y1 = 1,
         fillcolor = "rgba(179,95,73,0.07)", line = list(width = 0), layer = "below")))
 
@@ -246,26 +252,26 @@ tradeoff_widgets <- function(d) {
   hour <- hour[CJ(GEOID = rows$GEOID, hour = 0:23), on = .(GEOID, hour)]
   hour[is.na(N), N := 0L]
   hour[, rate := 1000 * N / rows$population[match(GEOID, rows$GEOID)]]
-  colors <- c("#50917D", clay)
+  colors <- c(d_green, d_purple)
   wide <- dcast(hour, hour ~ GEOID, value.var = "rate")
   upper <- pmax(wide[[2]], wide[[3]])
   lower <- pmin(wide[[2]], wide[[3]])
   clock <- plotly::plot_ly()
   clock <- plotly::add_trace(clock, x = c(wide$hour, rev(wide$hour)),
     y = c(upper, rev(lower)), type = "scatter", mode = "lines", fill = "toself",
-    fillcolor = "rgba(179,95,73,0.10)", line = list(width = 0),
+    fillcolor = "rgba(27,79,114,0.08)", line = list(width = 0),
     hoverinfo = "skip", showlegend = FALSE, name = "Differences")
   late <- wide$hour >= 22 | wide$hour < 6
   for (grp in c(TRUE, FALSE)) {
     idx <- which(late == grp)
     clock <- plotly::add_segments(clock, x = wide$hour[idx], xend = wide$hour[idx],
       y = lower[idx], yend = upper[idx], showlegend = FALSE, hoverinfo = "skip",
-      line = list(color = if (grp) "rgba(179,95,73,0.60)" else "rgba(35,72,95,0.26)", width = 2.4))
+      line = list(color = if (grp) "rgba(125,60,152,0.65)" else "rgba(27,79,114,0.22)", width = 2.4))
   }
   peak <- wide[which.max(upper - lower)]
   clock <- plotly::add_annotations(clock, x = peak$hour, y = max(upper[peak$hour + 1], 0) * 1.03,
     text = sprintf("widest at %02d:00", peak$hour), showarrow = FALSE, yanchor = "bottom",
-    font = list(size = 10, color = clay))
+    font = list(size = 10, color = d_orange))
   for (i in seq_len(nrow(rows))) {
     sub <- hour[GEOID == rows$GEOID[i]][order(hour)]
     clock <- plotly::add_lines(clock, x = sub$hour, y = sub$rate,

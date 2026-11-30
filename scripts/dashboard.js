@@ -5,6 +5,121 @@ window.HTMLWidgets.addPostRenderHandler(function () {
   if (!payloadNode || payloadNode.dataset.ready) return;
   const payload = JSON.parse(payloadNode.textContent);
 
+  // The same 25 borough x category groups: position, area and color encode attributes.
+  const bubble = byId('b-noise-bubble');
+  const profileBorough = byId('b-profile-borough');
+  const profileType = byId('b-profile-type');
+  const profileDetail = byId('b-profile-detail');
+  const noiseTypes = Object.keys(payload.bNoiseColors);
+  let visibleNoiseProfiles = payload.bNoiseProfiles;
+  let selectedNoiseProfiles = visibleNoiseProfiles;
+  const profileKey = row => row.borough + '|' + row.type;
+  const number = (value, digits = 1) => Number(value).toLocaleString('en-US', {
+    minimumFractionDigits: digits, maximumFractionDigits: digits
+  });
+  const profileHover = row => `${row.borough} · ${row.type}<br>Night/day: ${number(row.night_multiplier, 2)}×` +
+    `<br>Weekend/weekday: ${number(row.weekend_multiplier, 2)}×<br>Annual reports / 1,000: ${number(row.annual_rate)}` +
+    `<br>Monthly CV: ${number(row.monthly_cv, 3)}<br>${number(row.calls, 0)} reports · ${number(row.residents, 0)} ACS residents`;
+
+  function showProfileDetail() {
+    const row = selectedNoiseProfiles.find(row => profileKey(row) === profileDetail.value);
+    const readout = byId('b-profile-readout');
+    if (!row) { readout.textContent = 'No matching groups · Reset all to clear filters'; return; }
+    readout.textContent = `${number(row.annual_rate)} / 1,000 · Night/day ${number(row.night_multiplier, 2)}× · ` +
+      `Weekend/weekday ${number(row.weekend_multiplier, 2)}× · CV ${number(row.monthly_cv, 3)}`;
+    readout.title = `${number(row.calls, 0)} reports · ${number(row.residents, 0)} ACS residents`;
+    readout.style.borderLeftColor = payload.bNoiseColors[row.type];
+  }
+
+  function refreshProfileSelection(keys = null) {
+    selectedNoiseProfiles = keys === null ? visibleNoiseProfiles :
+      visibleNoiseProfiles.filter(row => keys.includes(profileKey(row)));
+    byId('b-profile-status').textContent = `${selectedNoiseProfiles.length} / ${visibleNoiseProfiles.length} groups`;
+    const previous = profileDetail.value;
+    profileDetail.replaceChildren(...selectedNoiseProfiles.map(row => {
+      const option = document.createElement('option');
+      option.value = profileKey(row); option.textContent = row.borough + ' · ' + row.type;
+      return option;
+    }));
+    profileDetail.disabled = !selectedNoiseProfiles.length;
+    if (selectedNoiseProfiles.some(row => profileKey(row) === previous)) profileDetail.value = previous;
+    showProfileDetail();
+  }
+
+  function filterNoiseProfiles() {
+    visibleNoiseProfiles = payload.bNoiseProfiles.filter(row =>
+      (profileBorough.value === 'All boroughs' || row.borough === profileBorough.value) &&
+      (profileType.value === 'All types' || row.type === profileType.value));
+    const groups = noiseTypes.map(type => visibleNoiseProfiles.filter(row => row.type === type));
+    Plotly.restyle(bubble, {
+      x: groups.map(rows => rows.map(row => row.night_multiplier)),
+      y: groups.map(rows => rows.map(row => row.weekend_multiplier)),
+      'marker.size': groups.map(rows => rows.map(row => row.annual_rate)),
+      customdata: groups.map(rows => rows.map(profileKey)),
+      text: groups.map(rows => rows.map(profileHover)),
+      selectedpoints: groups.map(() => null), visible: groups.map(() => true)
+    }).then(() => refreshProfileSelection());
+    const labels = payload.bBubbleLabels.filter(label => visibleNoiseProfiles.some(row =>
+      Math.abs(row.night_multiplier - label.x) < 1e-7 && Math.abs(row.weekend_multiplier - label.y) < 1e-7));
+    Plotly.relayout(bubble, {selections: [], annotations: labels});
+  }
+  bubble.on('plotly_selected', event => {
+    refreshProfileSelection(event ? event.points.map(point => point.customdata) : null);
+  });
+  bubble.on('plotly_deselect', () => refreshProfileSelection());
+  bubble.on('plotly_click', event => {
+    const key = event.points[0]?.customdata;
+    if (!key) return;
+    Plotly.restyle(bubble, {selectedpoints: bubble.data.map(trace =>
+      trace.customdata.map((value, i) => value === key ? i : -1).filter(i => i >= 0))});
+    refreshProfileSelection([key]);
+    byId('b-profile-readout').closest('details').open = true;
+  });
+  profileBorough.addEventListener('change', filterNoiseProfiles);
+  profileType.addEventListener('change', filterNoiseProfiles);
+  profileDetail.addEventListener('change', showProfileDetail);
+  byId('b-profile-reset').addEventListener('click', () => {
+    profileBorough.value = 'All boroughs'; profileType.value = 'All types'; filterNoiseProfiles();
+  });
+  refreshProfileSelection();
+
+  // The map can select every eligible tract; the boxplot can select its outlier points.
+  const bTracts = new Map(payload.bNoiseTracts.map(row => [row.GEOID, row]));
+  const bBox = byId('b-noise-tract-box');
+  let bMapOutline = null;
+  function selectBTract(id) {
+    const tract = bTracts.get(id);
+    const map = window.nycMaps?.['b-noise-map'];
+    if (!tract || !map) return;
+    const polygon = map.layerManager.getLayer('shape', id);
+    if (bMapOutline) map.removeLayer(bMapOutline);
+    bMapOutline = polygon ? L.geoJSON(polygon.toGeoJSON(), {
+      style: {color: '#FFC567', weight: 3, fill: false, interactive: false}, interactive: false
+    }).addTo(map) : null;
+    if (polygon && !map.getBounds().contains(polygon.getBounds().getCenter())) map.panTo(polygon.getBounds().getCenter());
+    const hover = `${tract.label}<br>${number(tract.night_count, 0)} night reports · ${number(tract.population, 0)} residents` +
+      `<br>${number(tract.borough_share * 100)}% of eligible borough night reports`;
+    Plotly.restyle(bBox, {x: [[tract.borough]], y: [[tract.night_rate]],
+      customdata: [[id]], text: [[hover]], visible: true}, [5]);
+    byId('b-tract-status').textContent = `${tract.label} · ${number(tract.night_rate)} / 1,000 · ` +
+      `${number(tract.borough_share * 100)}% of borough night reports`;
+    byId('b-tract-status').dataset.geoid = id;
+  }
+  bBox.on('plotly_click', event => {
+    const point = event.points[0];
+    const id = point.customdata || (Number.isInteger(point.pointNumber) ? point.data.customdata?.[point.pointNumber] : null);
+    if (typeof id === 'string') selectBTract(id);
+  });
+  byId('b-tract-hotspot').addEventListener('click', () => selectBTract('36005042000'));
+  byId('b-tract-clear').addEventListener('click', () => {
+    const map = window.nycMaps?.['b-noise-map'];
+    if (map && bMapOutline) map.removeLayer(bMapOutline);
+    bMapOutline = null;
+    Plotly.restyle(bBox, {visible: false}, [5]);
+    byId('b-tract-status').textContent = 'Click map or outlier to link';
+    delete byId('b-tract-status').dataset.geoid;
+  });
+
   const clock = byId('b-noise-clock');
   const profile = byId('b-noise-hour');
   const noiseType = byId('noise-type');
@@ -32,6 +147,12 @@ window.HTMLWidgets.addPostRenderHandler(function () {
       visible: [true, true, selectedDay >= 0]
     });
     byId('noise-status').textContent = selectedDay < 0 ? noiseType.value : `${noiseType.value} · ${days[selectedDay]}`;
+    const peak = values => values.indexOf(Math.max(...values));
+    const weekdayPeak = peak(weekday);
+    const weekendPeak = peak(weekend);
+    const hourLabel = hour => String(hour).padStart(2, '0') + ':00';
+    byId('b2-finding').textContent = `Peak hour · Weekday ${hourLabel(weekdayPeak)} · Weekend ${hourLabel(weekendPeak)}` +
+      (selectedDay < 0 ? '' : ` · ${days[selectedDay]} ${hourLabel(peak(daily))}`);
   }
 
   noiseType.addEventListener('change', showNoise);
@@ -40,6 +161,34 @@ window.HTMLWidgets.addPostRenderHandler(function () {
     selectedDay = Number(event.points[0].y) - 1;
     showNoise();
   });
+  showNoise();
+
+  const monthlyNoise = byId('b-noise-month');
+  const monthlyNight = byId('b-noise-night');
+  const monthlyPlots = [monthlyNoise, monthlyNight];
+  const originalShapes = monthlyPlots.map(plot => plot.layout.shapes || []);
+  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
+
+  function selectNoiseMonth(month) {
+    monthlyPlots.forEach((plot, i) => {
+      const marker = month === null ? [] : [{
+        type: 'line', x0: month, x1: month, y0: 0, y1: 1, yref: 'paper',
+        line: {color: '#BA7930', width: 2, dash: 'dot'}
+      }];
+      Plotly.relayout(plot, {shapes: [...originalShapes[i], ...marker]});
+    });
+    byId('b-month-status').textContent = month === null ?
+      'Click a month to link charts' :
+      monthNames[month - 1] + ' · ' +
+      Math.round(monthlyNoise.data[0].y[month - 1]).toLocaleString('en-US') +
+      ' reports per day citywide · ' +
+      (100 * monthlyNight.data[0].y[month - 1]).toFixed(1) + '% late-night';
+  }
+  monthlyPlots.forEach(plot => plot.on('plotly_click', event => {
+    selectNoiseMonth(Number(event.points[0].x));
+  }));
+  byId('b-month-clear').addEventListener('click', () => selectNoiseMonth(null));
 
   const tractInfo = new Map(payload.links.map(t => [t.GEOID, t]));
   const highlights = new Map();
@@ -74,7 +223,8 @@ window.HTMLWidgets.addPostRenderHandler(function () {
   }
   document.addEventListener('nyc-tract-select', event => {
     const choice = event.detail;
-    showTract(choice.id, choice.map, choice.plot);
+    if (choice.map === "b-noise-map") selectBTract(choice.id);
+    else showTract(choice.id, choice.map, choice.plot);
   });
   for (const [plot, map] of [['d-quadrant', 'd-quad-map'], ['e-pca', 'e-cluster-map']]) {
     byId(plot).on('plotly_click', ({ points }) => {

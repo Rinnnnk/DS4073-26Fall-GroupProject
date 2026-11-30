@@ -1,0 +1,19 @@
+{
+  "source_commit": "7b2511a0ba1bdbb5e99b8176cdce1c016e04ab38",
+  "E_source_matches_upstream": true,
+  "E_source_git_blob": "8aff4c03246a124a331cfb5eb1f777d40711ffe3",
+  "html_sha256": "4542bcc860570426c63fe14ba7148424315538a5b0df6901d30fdb0f9c42be27",
+  "html_bytes": 20997989,
+  "student_plot_counts": [
+    7,
+    8,
+    8,
+    6,
+    8
+  ],
+  "total_plots": 37,
+  "candidate_tables": 1,
+  "E_budget_reference_cases": 12,
+  "E_table_rows": 216,
+  "browser_errors": []
+}

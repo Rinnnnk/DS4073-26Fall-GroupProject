@@ -29,12 +29,14 @@ b2_residential <- period_data(nyc, "Residential")[, .(calls = sum(calls)),
 b2_residential[b2_days, daily := calls / i.days, on = "weekend"]
 b2_peaks <- b2_residential[order(-daily, hour), .SD[1L], by = weekend]
 b3 <- noise_monthly_summary(nyc$time)
+b_audit <- noise_hotspot_summary(nyc$tr)
+b_profiles <- noise_profile_data(nyc$time, nyc$tr)
 housing <- housing_data(nyc$tr)
 housing_charts <- housing_widgets(nyc, housing)
 housing_author <- "王韬涵 / 2430026200"
-charts <- list(housing_charts, noise_widgets(nyc, b3), safety_widgets(nyc),
+charts <- list(housing_charts, noise_widgets(nyc, b3, b_profiles, b_audit), safety_widgets(nyc),
                tradeoff_widgets(nyc), profile_widgets(nyc))
-stopifnot(length(charts) == 5L, identical(lengths(charts), c(7L, 8L, 8L, 6L, 8L)))
+stopifnot(identical(lengths(charts), c(7L, 8L, 8L, 6L, 8L)))
 dp <- attr(charts[[4]], "summary")
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
 qa_noise <- nyc$audit[source == "311 noise"]
@@ -46,7 +48,7 @@ quad_n <- nyc$profile[quad == quad_labels[4], .N]
 boro_rent <- nyc$tr[!is.na(rent), .(median_rent = median(as.numeric(rent))), by = borough][order(-median_rent)]
 ```
 
-WangTaohan · 2430026200 {#housing data-orientation=rows}
+Wang Taohan · 2430026200 {#housing data-orientation=rows}
 ==========================================
 
 Row
@@ -130,6 +132,9 @@ housing_charts$burden_map
 
 :::
 
+Row
+------------------------------------------
+
 ### A3 · Burden in two Manhattan tracts
 
 ::: {.nyc-viz}
@@ -140,13 +145,15 @@ housing_charts$case_composition
 
 :::
 
-### B1 · Noise request mix
+Wang Tenghan · 2430026201 {#noise data-orientation=rows}
+==========================================
 
-<p class="nyc-owner">Wang Tenghan · Student ID 2430026201</p>
+Row
+------------------------------------------
 
-<p>What types of noise are reported to 311 in each borough?</p>
+### B1 · Borough composition
 
-<p>The full 2024 dataset contains <strong>`r show_n(qa_noise$raw_rows)`</strong> noise requests.</p>
+<p class="b-subtitle">2024 · `r show_n(qa_noise$raw_rows)` noise requests · Five boroughs</p>
 
 ::: {.nyc-viz}
 
@@ -156,11 +163,12 @@ charts[[2]][[1]]
 
 :::
 
-<p class="nyc-note">Each stack totals 100% of the requests assigned to that borough. Other noise pools categories outside the four named groups.</p>
+### B1 · Night-time & weekend concentration
 
-### B1 · Noise reporting rates
+<p class="b-subtitle">25 borough × category groups · Area = annual reports / 1,000</p>
 
-<p>Compare how frequently each category was reported.</p>
+<div class="nyc-controls"><label for="b-profile-borough">Borough</label><select id="b-profile-borough"><option>All boroughs</option><option>Bronx</option><option>Brooklyn</option><option>Manhattan</option><option>Queens</option><option>Staten Island</option></select><label for="b-profile-type">Category</label><select id="b-profile-type"><option>All types</option><option>Residential</option><option>Street/sidewalk</option><option>Commercial</option><option>Vehicle</option><option>Other noise</option></select><button type="button" id="b-profile-reset">Reset all</button></div>
+
 
 ::: {.nyc-viz}
 
@@ -170,14 +178,15 @@ charts[[2]][[2]]
 
 :::
 
-<p class="nyc-note">The denominator is ACS resident population. Reporting rates also reflect how people use 311 and who is present in an area.</p>
+<div class="nyc-controls b-brush-hint"><output id="b-profile-status" aria-live="polite">25 / 25 groups</output><span>Hover to identify · Drag to select · Dotted lines = 1×</span></div>
+<details class="b-data-details"><summary>Group values</summary><div class="nyc-controls"><label for="b-profile-detail">Group</label><select id="b-profile-detail"></select></div><output class="b-profile-values" id="b-profile-readout" aria-live="polite"></output></details>
 
 Row
 ------------------------------------------
 
-### B1 · Late-night rates within boroughs
+### B1 · Within-borough variation
 
-<p>How much do late-night reporting rates vary between tracts in the same borough?</p>
+<p class="b-subtitle">Population ≥500 · Equal tract weight · Logarithmic scale</p>
 
 ::: {.nyc-viz}
 
@@ -187,19 +196,27 @@ charts[[2]][[7]]
 
 :::
 
-<p class="nyc-note">Boxes show the middle half of tract rates. Dots mark outliers. Each tract has equal weight, with at least 500 residents. The rate axis uses a log scale.</p>
+<div class="nyc-controls"><button type="button" id="b-tract-hotspot">Select 042000</button><button type="button" id="b-tract-clear">Clear</button></div>
+<output id="b-tract-status" class="b-live-readout" aria-live="polite">Click map or outlier to link</output>
 
-<div class="nyc-task-notes" id="b1-task-notes">
-<p><strong>Design</strong> Stacked bars show the category mix, grouped bars compare per-capita rates on a common scale, and boxplots reveal the spread of tract rates within each borough.</p>
-<p><strong>Finding</strong> The Bronx and Manhattan had similar median late-night rates (`r sprintf("%.1f", b1_medians[borough == "Bronx", median_rate])` and `r sprintf("%.1f", b1_medians[borough == "Manhattan", median_rate])` reports per 1,000 residents), with substantial variation among tracts in both.</p>
-</div>
+### B1 · Night-time geography
+
+<p class="b-subtitle">22:00–05:59 · Reports / 1,000 residents · White ring: tract 042000</p>
+
+::: {.nyc-viz}
+
+```{r chart-2-8}
+charts[[2]][[8]]
+```
+
+:::
 
 Row
 ------------------------------------------
 
-### B2 · Day and hour of reporting
+### B2 · Weekly reporting rhythm
 
-<p>Explore the timing of 311 requests during the week.</p>
+<p class="b-subtitle">Daily averages · Select a category or click a weekday</p>
 
 <div class="nyc-controls"><label for="noise-type">Request type</label><select id="noise-type"><option>All types</option><option>Residential</option><option>Street/sidewalk</option><option>Commercial</option><option>Vehicle</option><option>Other noise</option></select></div>
 
@@ -211,13 +228,11 @@ charts[[2]][[3]]
 
 :::
 
-<p class="nyc-note">Each tile divides requests by the number of occurrences of that weekday. Select a type or click a tile to compare its day on the right.</p>
+### B2 · Weekday vs weekend
 
-### B2 · Weekday and weekend profiles
+<p class="b-subtitle">Hourly daily averages · Night-time window shaded</p>
 
-<p>Compare weekday and weekend averages by hour.</p>
-
-<div class="nyc-controls"><button type="button" id="noise-clear">Clear selected day</button><output id="noise-status" aria-live="polite">All noise types</output></div>
+<div class="nyc-controls"><button type="button" id="noise-clear">Clear selected day</button><output id="noise-status" aria-live="polite">All types</output></div>
 
 ::: {.nyc-viz}
 
@@ -227,19 +242,14 @@ charts[[2]][[4]]
 
 :::
 
-<p class="nyc-note">The selected day from the heatmap appears in clay. The two reference curves account for the different numbers of weekdays and weekend days.</p>
-
-<div class="nyc-task-notes" id="b2-task-notes">
-<p><strong>Design</strong> Heatmap color intensity locates peak hours, and the linked line chart compares weekday and weekend counts on the same hourly axes.</p>
-<p><strong>Finding</strong> Residential reports peaked at `r sprintf("%02d:00", b2_peaks[weekend == FALSE, hour])` on both weekdays and weekends, averaging `r sprintf("%.1f", b2_peaks[weekend == FALSE, daily])` and `r sprintf("%.1f", b2_peaks[weekend == TRUE, daily])` reports per day in that hour, respectively.</p>
-</div>
+<output id="b2-finding" class="b-live-readout" aria-live="polite"></output>
 
 Row
 ------------------------------------------
 
 ### B3 · Monthly reporting volume
 
-<p class="nyc-b3-summary">Average daily reports rose by <strong>`r show_n(b3$gain)`</strong> from August to September. Residential reports contributed <strong>`r sprintf("%.0f%%", 100 * b3$residential_share)`</strong> of the increase.</p>
+<p class="b-subtitle">2024 daily averages · Solid: full data / dashed: excluding 042000</p>
 
 ::: {.nyc-viz}
 
@@ -249,11 +259,11 @@ charts[[2]][[5]]
 
 :::
 
-<p class="nyc-note">Monthly counts are divided by calendar days. Use the legend to compare request types.</p>
+<div class="nyc-controls"><button type="button" id="b-month-clear">Clear month selection</button><output id="b-month-status" aria-live="polite">Click a month to link charts</output></div>
 
-### B3 · Monthly late-night share
+### B3 · Monthly night-time share
 
-<p class="nyc-b3-summary">The citywide late-night share fell from <strong>`r show_pct(b3$pair$night_share[1])`</strong> in August to <strong>`r show_pct(b3$pair$night_share[2])`</strong> in September, even as late-night reports increased.</p>
+<p class="b-subtitle">22:00–05:59 · Share of all reports</p>
 
 ::: {.nyc-viz}
 
@@ -263,31 +273,9 @@ charts[[2]][[6]]
 
 :::
 
-<p class="nyc-note">Late night means 22:00–05:59 local time. Late-night reports rose from `r show_n(b3$pair$night_per_day[1])` to `r show_n(b3$pair$night_per_day[2])` per day. <a href="https://data.cityofnewyork.us/d/erm2-nwe9">NYC 311 data</a>.</p>
+<p class="b-source">NYC 311 · 2024 | Population: ACS 2020–2024 | Reports describe complaints, not measured noise.</p>
 
-Row
-------------------------------------------
-
-### B3 · Volume and late-night share by borough
-
-<p class="nyc-b3-summary">Did all five boroughs follow the citywide shift from August to September?</p>
-
-::: {.nyc-viz}
-
-```{r chart-2-8}
-charts[[2]][[8]]
-```
-
-:::
-
-<p class="nyc-note">Each point is one borough in one month. The highlighted segments connect August (open circles) to September (diamonds). Hover for the month and its values.</p>
-
-<div class="nyc-task-notes" id="b3-task-notes">
-<p><strong>Design</strong> Lines reveal changes by month, while the scatterplot uses two position scales to compare daily volume and late-night share across boroughs.</p>
-<p><strong>Finding</strong> From August to September, daily reports rose citywide while the late-night share fell in `r b3$borough_shift[share_change < 0, .N]` of `r nrow(b3$borough_shift)` boroughs, with Brooklyn the exception.</p>
-</div>
-
-ZhangJingchen · 2430026269 {#safety data-orientation=rows}
+Zhang Jingchen · 2430026269 {#safety data-orientation=rows}
 ==========================================
 
 Row
@@ -387,19 +375,15 @@ charts[[3]][[8]]
 
 :::
 
-Rent & Noise {#tradeoffs data-orientation=rows}
+Wen Wing Hang · 2430026216 {#tradeoffs data-orientation=rows}
 ==========================================
-
-
 
 Row
 ------------------------------------------
 
-### D1 · Rent and night reporting quadrants
+### D1 · Rent and night reporting
 
-<p>Do higher-rent tracts consistently have fewer night reports?</p>
-
-<p><strong>`r show_n(quad_n)` of `r show_n(num_profiles)`</strong> eligible tracts have both rent and night reporting at or above the respective medians.</p>
+<p class="nyc-subtitle">Tract rates · Median reference lines · Local fit</p>
 
 ::: {.nyc-viz}
 
@@ -409,25 +393,9 @@ charts[[4]][[1]]
 
 :::
 
-<p class="nyc-note">Lines mark medians across tracts with all profile fields available. Click a tract to locate it on the map.</p>
+### D1 · Where similar-rent tracts differ
 
-```{r rent-sensitivity, results='asis'}
-s <- copy(nyc$tradeoff_check)
-s[, `:=`(tracts = show_n(tracts), correlation = sprintf("%.3f", correlation), high_high = show_pct(high_high))]
-setnames(s, c("Sample", "Tracts", "Spearman ρ", "At/above both medians"))
-htmltools::tags$details(class = "nyc-audit", id = "rent-sensitivity",
-  htmltools::tags$summary("Check $3,500+ rents and unusually high report rates"),
-  htmltools::tags$p("We recalculate the rank correlation between rent and night requests and the share at or above both sample medians. The reporting filter excludes a tract if either its night request rate or its NYPD complaint rate exceeds the original eligible sample's 99th percentile for that measure."),
-  htmltools::HTML(knitr::kable(s, format = "html")),
-  htmltools::tags$p("Use the association to describe tract-level patterns. Individual decisions and typical noise exposure require different measurements.")
-)
-```
-
-### D1 · Locate the four groups
-
-<p>Compare the geography of the same rent and reporting groups.</p>
-
-<div class="nyc-controls"><output id="d-selection" aria-live="polite">Select a tract to compare</output></div>
+<p class="nyc-subtitle">Same borough · Rent gap ≤$100 · Largest night-report gap</p>
 
 ::: {.nyc-viz}
 
@@ -437,14 +405,14 @@ charts[[4]][[2]]
 
 :::
 
-<p class="nyc-note">Click a colored tract or select a dot in the scatterplot. Gray identifies tracts outside the analysis sample.</p>
+<div class="nyc-controls"><output id="d-selection" aria-live="polite">Click a tract or scatter point to link</output></div>
 
 Row
 ------------------------------------------
 
-### D2 · How far apart can two similar-rent tracts be?
+### D2 · Gaps at similar rents
 
-<p>Every pair of tracts inside one borough whose median gross rent differs by $100 or less, compared on three outcomes at once.</p>
+<p class="nyc-subtitle">`r show_n(dp$n_pairs)` pairs · Same borough · Gap / indicator median</p>
 
 ::: {.nyc-viz}
 
@@ -454,11 +422,9 @@ charts[[4]][[3]]
 
 :::
 
-<p class="nyc-note">`r show_n(dp$n_pairs)` pairs across `r show_n(dp$tracts)` tracts. Half of the pairs differ by at most `r sprintf("%.1f", dp$night_median)` late-night requests per 1,000 residents, but the worst tenth differ by `r sprintf("%.1f", dp$night_p90)` or more. Top-coded rents, where ACS reports only "$3,500 or more", are excluded because the true gap is unknown.</p>
+### D2 · Sensitivity to the rent window
 
-### D2 · Does the rent window change the answer?
-
-<p>Repeat the comparison with a $50 and a $150 window.</p>
+<p class="nyc-subtitle">$25–$250 rent gaps · Lines: gap /1,000 (left) · Bars: pair count (right)</p>
 
 ::: {.nyc-viz}
 
@@ -468,14 +434,12 @@ charts[[4]][[4]]
 
 :::
 
-<p class="nyc-note">The three curves nearly coincide. The median night-report gap is `r sprintf("%.1f", dp$thresholds[threshold == 50, night_median])`, `r sprintf("%.1f", dp$thresholds[threshold == 100, night_median])` and `r sprintf("%.1f", dp$thresholds[threshold == 150, night_median])` at the three windows, and the 90th percentile moves from `r sprintf("%.1f", dp$thresholds[threshold == 50, night_p90])` to `r sprintf("%.1f", dp$thresholds[threshold == 150, night_p90])`. The rent window is not what drives the result.</p>
-
 Row
 ------------------------------------------
 
-### D3 · One pair, placed in the distribution
+### D3 · A representative pair in context
 
-<p><strong>`r dp$example$a_label`</strong> at `r show_rent(dp$example$a_rent)` and <strong>`r dp$example$b_label`</strong> at `r show_rent(dp$example$b_rent)`, both in `r dp$example$borough`.</p>
+<p class="nyc-subtitle">`r dp$example$borough` · Rent gap `r show_dollar(dp$example$rent_gap)` · `r round(dp$example_night_pct)`th percentile of night-report gaps</p>
 
 ::: {.nyc-viz}
 
@@ -485,11 +449,9 @@ charts[[4]][[5]]
 
 :::
 
-<p class="nyc-note">The marked pair sits where `r round(dp$example_night_pct)`% of pairs show a smaller night-report gap. It is chosen to be representative of a large gap rather than the most extreme one: its rail-distance gap is close to typical (`r round(dp$example_station_pct)`% of pairs are smaller), and both rents fall inside the ordinary range.</p>
+### D3 · Hourly reporting differences
 
-### D3 · When in the day the two tracts differ
-
-<p>The same two tracts, hour by hour.</p>
+<p class="nyc-subtitle">Same pair · Reports / 1,000 residents · Hourly gaps marked · Night-time window shaded</p>
 
 ::: {.nyc-viz}
 
@@ -499,26 +461,19 @@ charts[[4]][[6]]
 
 :::
 
-<p class="nyc-note">`r sprintf("%.0f", 100 * dp$night_share_of_gap)`% of the total hourly difference falls inside the 22:00-05:59 window used for the rate; the rest is concentrated in the late evening. Hourly counts are 311 requests recorded in 2024, not measured noise levels.</p>
+<p class="nyc-source">2024 reports · Same-borough pairs · Excludes $3,500+ rents · Descriptive comparison</p>
 
-WeiyeXu · 2430026242 {#weiyexu-2430026242 data-orientation=rows}
+Weiye Xu · 2430026242 {#profiles data-orientation=rows}
 ==========================================
 
-<p class="nyc-note"><strong>Analyst: Weiye Xu · Student ID: 2430026242</strong> — Multi-dimensional tract profiles and same-budget preference turnover across `r show_n(num_profiles)` NYC census tracts.</p>
-
-<div class="nyc-kpis">
-<div class="nyc-kpi"><div class="nyc-kpi-val">`r show_n(num_profiles)`</div><div class="nyc-kpi-lbl">Joint-Analysis Tracts (93.7% of NYC)</div></div>
-<div class="nyc-kpi"><div class="nyc-kpi-val">4 Profiles</div><div class="nyc-kpi-lbl">Mean Silhouette 0.23 (17.9% Blurry)</div></div>
-<div class="nyc-kpi"><div class="nyc-kpi-val">`r show_n(nyc$profile[rent <= 2000, .N])`</div><div class="nyc-kpi-lbl">Tracts Within $2,000 Benchmark Cap</div></div>
-<div class="nyc-kpi"><div class="nyc-kpi-val">37%-59%</div><div class="nyc-kpi-lbl">Top-100 Turnover Across Preferences</div></div>
-</div>
 
 Row
 ------------------------------------------
 
 ### E1 · Spatial distribution of tract profiles
 
-<p>Where do the four multi-indicator rental profiles appear across NYC?</p>
+<p class="nyc-subtitle">`r show_n(num_profiles)` tracts · Four profiles · Map / PCA selection linked</p>
+
 
 <div class="nyc-controls"><output id="e-selection" aria-live="polite">Click a tract or PCA point to highlight</output></div>
 
@@ -530,11 +485,11 @@ charts[[5]][[1]]
 
 :::
 
-<p class="nyc-note">Use the top-right layer control to toggle individual profiles or overlay MTA station complexes. Click any tract for full metrics and PCA linkage.</p>
 
 ### E1 · Borough profile composition
 
-<p>How are the four profiles distributed across the five boroughs?</p>
+<p class="nyc-subtitle">Share of eligible tracts · Four profiles · Five boroughs</p>
+
 
 ::: {.nyc-viz}
 
@@ -544,16 +499,14 @@ charts[[5]][[2]]
 
 :::
 
-<p class="nyc-note"><strong>Readout:</strong> Profile 1 dominates the Bronx (70.8%), Profile 2 covers 89.6% of Staten Island, Profile 3 leads Brooklyn (41.0%), and Profile 4 concentrates in Manhattan (34.5%, with 0% Profile 2).</p>
 
 Row
 ------------------------------------------
 
 ### E1 · PCA biplot of profile inputs
 
-<p>How do the standardized inputs drive separation in two dimensions?</p>
+<p class="nyc-subtitle">Standardized inputs · PC1 + PC2: `r sprintf("%.0f%%", 100 * sum(nyc$scores[1:2]))` of variance</p>
 
-<p>PC1 and PC2 capture <strong>`r sprintf("%.0f%%", 100 * sum(nyc$scores[1:2]))`</strong> of total standardized variance.</p>
 
 ::: {.nyc-viz}
 
@@ -563,14 +516,14 @@ charts[[5]][[3]]
 
 :::
 
-<p class="nyc-note">Arrows show feature loading vectors. Click a point to locate the tract on the map.</p>
 
 Row
 ------------------------------------------
 
 ### E2 · Standardized profile signatures
 
-<p>What distinguishes each cluster across rent, noise, NYPD reports, and rail access?</p>
+<p class="nyc-subtitle">Five inputs · Cluster centers in standard-deviation units</p>
+
 
 ::: {.nyc-viz}
 
@@ -580,13 +533,11 @@ charts[[5]][[4]]
 
 :::
 
-<p class="nyc-note">Lines plot standardized cluster centers (SD from sample mean); hover displays exact cluster medians in original units.</p>
 
 ### E2 · Silhouette separation & blurry zone
 
-<p>Which profiles are sharply distinct versus overlapping?</p>
+<p class="nyc-subtitle">Silhouette width · Reference lines: 0 and 0.10</p>
 
-<p>Mean silhouette width is <strong>`r sprintf("%.2f", mean(nyc$profile$silhouette))`</strong>; <strong>`r show_n(nyc$profile[silhouette < 0.10, .N])`</strong> tracts (`r sprintf("%.1f%%", 100 * mean(nyc$profile$silhouette < 0.10))`) sit in the blurry transition zone (&lt; 0.10).</p>
 
 ::: {.nyc-viz}
 
@@ -596,14 +547,14 @@ charts[[5]][[5]]
 
 :::
 
-<p class="nyc-note">Dashed clay line marks 0 (potential cross-assignment); dotted line marks 0.10 (blurry transition boundary).</p>
 
 Row
 ------------------------------------------
 
 ### E2 · Blurry boundary pair diagnostic
 
-<p>Which profile pairs share the most overlapping transition tracts?</p>
+<p class="nyc-subtitle">Silhouette &lt;0.10 · Nearest alternative profile</p>
+
 
 ::: {.nyc-viz}
 
@@ -613,30 +564,22 @@ charts[[5]][[6]]
 
 :::
 
-<p class="nyc-note"><strong>Readout:</strong> Overlap concentrates between P2 &lt;-&gt; P3 (135 tracts, 34.7% of the blurry zone) and P1 &lt;-&gt; P3 (107 tracts), whereas P2 &lt;-&gt; P4 has only 7 boundary tracts.</p>
-
-```{r group-sensitivity, results='asis'}
-model_check <- copy(nyc$model_check)
-model_check[, mean_width := sprintf("%.3f", mean_width)]
-setnames(model_check, c("Groups (K)", "Mean silhouette"))
-stability <- copy(nyc$stability_check)
-stability[, `:=`(tracts = show_n(tracts), agreement = sprintf("%.3f", agreement))]
-setnames(stability, c("Refit sample", "Tracts", "Adjusted Rand index"))
-htmltools::tags$details(class = "nyc-audit", id = "group-sensitivity",
-  htmltools::tags$summary("Model settings, separation and sensitivity"),
-  htmltools::tags$p("The page uses four groups for exploratory comparison. K-means standardizes rent (with the $3,500+ category represented at its published lower bound) and the log1p transforms of night requests, NYPD complaints, rail distance and density. Each fit uses seed 4073, 25 starts and up to 100 iterations. Population density supplies context for the profiles."),
-  htmltools::HTML(knitr::kable(model_check, format = "html")),
-  htmltools::tags$p("The observed silhouette widths indicate substantial overlap. We also re-standardize and refit the four-group model after the exclusions in Rent & Noise. The adjusted Rand index compares the baseline and refitted group assignments for the retained tracts. A value of 1 means the assignments agree, and 0 means chance-level agreement."),
-  htmltools::HTML(knitr::kable(stability, format = "html"))
-)
-```
 
 Row
 ------------------------------------------
 
 ### E3 · Same-budget candidate turnover
 
-<p>On the same rent budget, how many tracts stay vs. enter or exit when preferences change?</p>
+<p class="nyc-subtitle">Same budget and shortlist size · Retained / entering / exiting</p>
+
+
+::: {.nyc-viz}
+
+```{r chart-5-7}
+charts[[5]][[7]]
+```
+
+:::
 
 <div class="nyc-controls">
   <label for="e-budget-cap">Budget cap</label>
@@ -655,19 +598,11 @@ Row
 </div>
 <div class="nyc-controls"><output id="e-budget-status" aria-live="polite"></output></div>
 
-::: {.nyc-viz}
-
-```{r chart-5-7}
-charts[[5]][[7]]
-```
-
-:::
-
-<p class="nyc-note">Compares each 70%-priority scenario against the Balanced (equal 1/3 weights across noise, NYPD, and rail) shortlist within the selected budget cap.</p>
 
 ### E3 · Borough shift across preference switches
 
-<p>How does switching preferences shift the candidate pool across NYC boroughs?</p>
+<p class="nyc-subtitle">Same scenarios · Borough composition · Hover for median indicators</p>
+
 
 ::: {.nyc-viz}
 
@@ -677,14 +612,12 @@ charts[[5]][[8]]
 
 :::
 
-<p class="nyc-note"><strong>Readout:</strong> Under &lt;= $2,000 (Top-100), switching to Closer to Station replaces 59 of 100 tracts (lifting Queens from 13 to 21 and Bronx from 3 to 7), while Less Nighttime Noise replaces 37 tracts (lifting Staten Island to 14).</p>
 
 Row
 ------------------------------------------
 
-### Candidate Turnover Explorer (&lt;= $2,000 Benchmark, Top-100)
+### Candidate explorer · Fixed $2,000 budget · Top 100
 
-<p class="nyc-note">Search or filter tracts that enter any Top-100 shortlist under the $2,000 benchmark budget. Lower rank number = stronger match.</p>
 
 ```{r e-turnover-table}
 turnover_explorer_table(nyc, budget_cap = 2000, top_n = 100L)
@@ -701,9 +634,13 @@ weights <- calendar[, .N, by = weekday][match(1:7, weekday), N]
 sensitivity <- nyc$profile[, .(GEOID, label, borough, cost, quiet, reports, rail, rent, night_rate, nypd_rate, station_m)]
 link_labels <- nyc$profile[, .(label, GEOID, quad, cluster)]
 boro_med_map <- setNames(as.list(boro_rent$median_rent), boro_rent$borough)
-payload <- jsonlite::toJSON(list(noise = hour_data, days = weights, profiles = sensitivity,
+b_link_data <- copy(nyc$tr[is.finite(night_rate), .(GEOID, label, borough, population, night_count, night_rate)])
+b_link_data[, borough_share := night_count / sum(night_count), by = borough]
+payload <- jsonlite::toJSON(list(noise = hour_data, days = weights,
+                                 bNoiseProfiles = b_profiles, bBubbleLabels = noise_bubble_labels(b_profiles), bNoiseTracts = b_link_data,
+                                 bNoiseColors = as.list(noise_colors), profiles = sensitivity,
                                  links = link_labels, colors = as.list(boro_colors),
-                                 boro_med = boro_med_map), auto_unbox = TRUE)
+                                 boro_med = boro_med_map), auto_unbox = TRUE, digits = 10)
 cat("\n```{=html}\n<script type='application/json' id='nyc-payload'>", payload, "</script>\n<script>\n",
     paste(readLines("scripts/dashboard.js", warn = FALSE), collapse = "\n"), "\n</script>\n```\n", sep = "")
 ```

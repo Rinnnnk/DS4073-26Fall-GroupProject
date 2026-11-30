@@ -1,0 +1,14 @@
+{
+  "html_sha256": "64a63f4da1649998837971dcb9a645e3acb9607b35618d6dfc1308db7293640e",
+  "html_bytes": 21017741,
+  "E_content_unchanged_except_navigation": true,
+  "plot_and_table_data_objects_unchanged": 40,
+  "A_to_D_plots": [
+    7,
+    8,
+    8,
+    6
+  ],
+  "all_navigation_titles_use_name_and_student_id": true,
+  "browser_checks_passed": true
+}

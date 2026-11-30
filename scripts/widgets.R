@@ -35,16 +35,17 @@ points_by <- function(tbl, x, y, group, colors, detail) {
   fig
 }
 
-geo_map <- function(d, id, value, title, labels, bins = NULL, groups = NULL, stations = FALSE, linked = NULL) {
+geo_map <- function(d, id, value, title, labels, bins = NULL, groups = NULL, stations = FALSE, linked = NULL,
+                    bin_colors = c("#E5F2EE", "#B9D9CC", "#75AEA5", "#327B7A", "#13434F"),
+                    missing_color = "#E4E8E5", border_color = "#FFFFFF", highlight_color = navy) {
   # Use the bundled geometry for a fully offline map.
   p <- d$shapes
   values <- unname(value[p$geoid])
-  filled <- "#E4E8E5"
+  filled <- missing_color
   palette <- if (!is.null(groups)) {
     leaflet::colorFactor(unname(groups), levels = names(groups), na.color = filled)
   } else if (!is.null(bins)) {
-    leaflet::colorBin(c("#E5F2EE", "#B9D9CC", "#75AEA5", "#327B7A", "#13434F"),
-                      bins = bins, domain = values, na.color = filled)
+    leaflet::colorBin(bin_colors, bins = bins, domain = values, na.color = filled)
   } else {
     leaflet::colorNumeric(c("#E4F1EC", "#8EBEB4", "#174B5C"), domain = values, na.color = filled)
   }
@@ -56,9 +57,9 @@ geo_map <- function(d, id, value, title, labels, bins = NULL, groups = NULL, sta
   })
   map <- leaflet::leaflet(p, options = leaflet::leafletOptions(preferCanvas = TRUE, zoomSnap = .25), height = 344)
   map <- leaflet::addPolygons(map, layerId = p$geoid, fillColor = palette(values), fillOpacity = .93,
-    color = "#FFFFFF", weight = .6, label = tooltip,
+    color = border_color, weight = .6, label = tooltip,
     labelOptions = leaflet::labelOptions(direction = "auto", className = "nyc-tooltip"),
-    highlightOptions = leaflet::highlightOptions(color = navy, weight = 2, bringToFront = TRUE))
+    highlightOptions = leaflet::highlightOptions(color = highlight_color, weight = 2, bringToFront = TRUE))
   if (stations) {
     s <- d$stations
     map <- leaflet::addCircleMarkers(map, lng = s$longitude, lat = s$latitude, radius = 2.5,

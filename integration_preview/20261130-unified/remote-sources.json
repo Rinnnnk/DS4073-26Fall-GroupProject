@@ -1,0 +1,70 @@
+{
+  "checked_date": "2026-11-30",
+  "repository": "Rinnnnk/DS4073-26Fall-GroupProject",
+  "main_commit": "096815b46c5eec9fa15acd0ec94be60982045c67",
+  "d_branch": "module-d-tradeoffs",
+  "d_commit": "8636eec526214e4c859ff53f7c2b0f19352a28a3",
+  "E": "Deferred at user request. Keep existing E page content and code; navigation name only.",
+  "files": [
+    {
+      "path": "Dashboard.Rmd",
+      "git_blob": "fe6241e0149ce847fc6d1b8e37d2729086e2587a",
+      "size": 24212
+    },
+    {
+      "path": "module_A/README.md",
+      "git_blob": "006c17072821cd83a4682d21e3c785695082e647",
+      "size": 641
+    },
+    {
+      "path": "module_A/housing_analysis.R",
+      "git_blob": "acfee1cb7dae1cde191708b4edda94bfb760d315",
+      "size": 4549
+    },
+    {
+      "path": "module_A/visualizations.R",
+      "git_blob": "2bcfaab9e096e0281b00a5c9a96ae327145728ca",
+      "size": 12564
+    },
+    {
+      "path": "module_C/README.md",
+      "git_blob": "fa4e8cbeb60bfc80d6e858178790a88d71421a50",
+      "size": 2517
+    },
+    {
+      "path": "module_C/visualizations.R",
+      "git_blob": "b4cdec92e0349bb69a3300f203b4a40a896cf1ab",
+      "size": 6294
+    },
+    {
+      "path": "module_D/README.md",
+      "git_blob": "d46c80400c2268674667545a9bc201fb5209dcbe",
+      "size": 2898
+    },
+    {
+      "path": "module_D/visualizations.R",
+      "git_blob": "6d8ccfe408a4b0c88140820c4b2ed07b15df198b",
+      "size": 10652
+    },
+    {
+      "path": "module_E/README.md",
+      "git_blob": "506a84a31d661ce15e01fc3d2e98be9f65cfe572",
+      "size": 1363
+    },
+    {
+      "path": "module_E/visualizations.R",
+      "git_blob": "5fc02a956c9bdb68cb3da9a4e0745654066cb782",
+      "size": 18554
+    },
+    {
+      "path": "scripts/analysis.R",
+      "git_blob": "cecee711fd7ffce007b3eac879d36c9f710779db",
+      "size": 7408
+    },
+    {
+      "path": "scripts/widgets.R",
+      "git_blob": "2c2d43b9165cf7ef0ce9e0d9ae5d6a96b4f17e1c",
+      "size": 4479
+    }
+  ]
+}

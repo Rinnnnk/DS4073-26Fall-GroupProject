@@ -10,7 +10,9 @@ body { background: #edf3f0; color: var(--ink); font-family: 'Avenir Next', Arial
 .navbar-inverse .navbar-brand { color: #fff; font-weight: 700; letter-spacing: -.02em; }
 .navbar-inverse .navbar-nav > li > a { color: #dfefea; }
 .navbar-inverse .navbar-nav > .active > a,
-.navbar-inverse .navbar-nav > .active > a:hover { background: #2b615b; color: #fff; }
+.navbar-inverse .navbar-nav > .active > a:hover,
+.navbar-inverse .navbar-nav > .active > a:focus { background: #2b615b; color: #fff; }
+.navbar-inverse .navbar-nav > li > a:focus-visible { outline: 2px solid #8bc6b1; outline-offset: -3px; }
 .chart-wrapper { border: 1px solid var(--rule); border-radius: 9px; background: var(--paper); }
 .chart-title { padding: 11px 15px; color: var(--ink); background: #f7faf8; font-size: 15px;
   border-bottom-color: var(--rule); font-weight: 700; }
@@ -20,6 +22,15 @@ body { background: #edf3f0; color: var(--ink); font-family: 'Avenir Next', Arial
 .nyc-viz > .html-widget { min-width: 0; height: 344px !important; }
 .nyc-viz.c-wide-map > .html-widget { height: 420px !important; }
 .nyc-viz .leaflet-container { background: #e9f1ef; }
+#b-noise-map.leaflet-container { background: #05090F; }
+#b-noise-map .leaflet-control { background: #111B28; color: #E7F3F9; border: 1px solid #3B4E61; }
+#b-noise-map .leaflet-control-zoom a { background: #111B28; color: #E7F3F9; border-color: #3B4E61; }
+#b-noise-map .leaflet-control-attribution { background: #111B28; }
+#b-noise-map .leaflet-control-attribution a { color: #8CE3F2; }
+#b-noise-map .leaflet-tooltip.nyc-tooltip { background: #142334; color: #E7F3F9; border-color: #486277; }
+.leaflet-tooltip.b-borough-map-label { background: transparent; border: 0; box-shadow: none;
+  color: #F2FBFF; font-size: 11px; font-weight: 700; pointer-events: none;
+  text-shadow: 0 1px 3px #000, 0 0 4px #000; }
 .nyc-viz .leaflet-control { color: var(--ink); }
 .nyc-viz .legend { font-size: 11px; }
 .nyc-note { padding-top: 5px; line-height: 1.45; }
@@ -78,4 +89,32 @@ a { color: #196d6c; }
 @media (max-width: 767px) {
   .a-case-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .a-case-copy { border-left: 0; border-top: 1px solid var(--rule); padding: 9px 4px 0; }
+}
+
+#b-hotspot-audit, #b-monthly-audit { overflow-x: auto; }
+.chart-stage .nyc-profile-detail { border-left: 3px solid #284B75; background: #F4F8F7;
+  padding: 8px 10px; font-size: 12px; line-height: 1.5; min-height: 4em; }
+#b-profile-detail { max-width: 100%; }
+#b-profile-status { font-size: 12px; }
+#noise .b-subtitle { margin: 2px 0 9px; font-size: 12px; color: #607582; }
+#noise .b-brush-hint { font-size: 11px; color: #607582; gap: 6px 12px; margin-top: 3px; }
+#noise .b-data-details { font-size: 12px; margin: 6px 0 0; }
+#noise .b-data-details summary { cursor: pointer; color: #246c65; }
+#noise .b-profile-values { display: block; padding: 6px 9px; margin-top: 4px;
+  border-left: 3px solid #284B75; background: #f4f8f7; font-size: 12px; color: #4b626a; }
+#noise .b-live-readout { display: block; padding: 0; font-size: 11px; color: #607582; }
+#noise .b-source { margin: 4px 0 0; font-size: 10px; color: #607582; }
+
+
+/* Shared presentation layout: Parts A-E use the B/A/C visual system. */
+.chart-stage .nyc-subtitle { margin: 2px 0 9px; font-size: 12px; color: #607582; }
+.chart-stage .nyc-source { margin: 4px 0 0; font-size: 10px; color: #607582; }
+.nyc-controls output { max-width: 100%; overflow-wrap: anywhere; }
+@media (min-width: 768px) {
+  .navbar > .container-fluid { display: flex; align-items: stretch; }
+  .navbar-header { flex: 0 0 auto; }
+  .navbar-collapse { flex: 1 1 auto; min-width: 0; overflow-x: auto !important; }
+  .navbar-nav { display: flex; flex-wrap: nowrap; float: none; margin: 0; }
+  .navbar-nav > li { flex: 0 0 auto; float: none; }
+  .navbar-nav > li > a { font-size: 13px; white-space: nowrap; padding-left: 12px; padding-right: 12px; }
 }

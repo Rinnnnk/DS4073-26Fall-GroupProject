@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-30",
+  "version": "v0.3.2",
+  "D_source_branch": "module-d-tradeoffs",
+  "D_source_commit": "f3a0e7df2dc216d3ac9c6f3e69df5cd98c91f707",
+  "D_remote_visualizations_blob": "4418efbab60b14346f105a21ca8adfd8f876eb48",
+  "D_local_visualizations_blob": "58efbc876ca4abcd65536530323613d388800703",
+  "html_sha256": "cc9106ef1ffac2016ae7d489cdb8cbabdfdbdd8c98cd8408772acef81c96a1e0",
+  "local_fixes": [
+    "combine duplicate shapes argument",
+    "correct all-day hourly axis",
+    "single dynamic peak annotation, also in static helper",
+    "log10 annotation positions on logarithmic axis"
+  ],
+  "plot_counts": {
+    "housing": 7,
+    "noise": 8,
+    "safety": 8,
+    "tradeoffs": 6,
+    "profiles": 8
+  },
+  "D_row_layout": [
+    2,
+    2,
+    2
+  ],
+  "numeric_checks": {
+    "ten_windows_matched_R": true,
+    "hour_curves_matched_R": true,
+    "peak_hour": 21,
+    "peak_annotations": 1,
+    "rank_shapes": 2,
+    "quantile_rugs": [
+      320,
+      340
+    ]
+  },
+  "other_modules_preserved": true,
+  "page_errors": [],
+  "pushed": false
+}

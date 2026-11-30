@@ -4,7 +4,11 @@ A Census Tract Analysis of Rent, Noise Complaints, Police Reports, and Rail Acce
 
 DS4073 Group 6 的协作起点。研究问题是，在纽约市同一个行政区内，租金相近的普查区在夜间噪音举报率、NYPD 报案率和到最近车站的直线距离上会相差多少，以及不同偏好会怎样改变候选名单。
 
-下载仓库后在浏览器打开 [Dashboard.html](Dashboard.html)。它包含五页、15 个任务和 39 个图表，地图和交互可离线运行。在 GitHub 网页打开 HTML 文件时，可以用 Download raw file 下载后在本地查看。
+下载仓库后在浏览器打开 [Dashboard.html](Dashboard.html)。它包含五页、15 个任务、37 张图和 1 个交互候选表，地图和交互可离线运行。在 GitHub 网页打开 HTML 文件时，可以用 Download raw file 下载后在本地查看。
+
+2026-11-30：A–E 最新可用版本已整合，导航采用“姓名 · 学号”；各页图数依次为7、8、8、6、8，E另附一个可搜索的候选表。网页统一为标题、短副标题和必要交互控件。版本来源和整合范围见 [整合记录](INTEGRATION_NOTES.md)。
+
+D已接入`f3a0e7d`最新六图：租金门槛扩展为$25–$250十档扫描，并显示配对数量、代表配对尾部和逐小时差距。其余四页保持既有最终版本。
 
 [当前版本与可深化方向](VERSION.md)
 

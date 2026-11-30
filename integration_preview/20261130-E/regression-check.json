@@ -1,0 +1,10 @@
+{
+  "ABCD_sections_unchanged_except_E_count_assertion": true,
+  "remaining_chart_and_table_data_unchanged": 38,
+  "removed": [
+    "e-rank-shifts",
+    "e-ranking"
+  ],
+  "changed_data": [],
+  "E_source_git_blob": "8aff4c03246a124a331cfb5eb1f777d40711ffe3"
+}

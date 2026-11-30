@@ -1,0 +1,99 @@
+{
+  "navigation": [
+    "Wang Taohan · 2430026200",
+    "Wang Tenghan · 2430026201",
+    "Zhang Jingchen · 2430026269",
+    "Wen Wing Hang · 2430026216",
+    "Weiye Xu · 2430026242"
+  ],
+  "plotCounts": {
+    "housing": 7,
+    "noise": 8,
+    "safety": 8,
+    "tradeoffs": 6,
+    "profiles": 8
+  },
+  "rowLayout": {
+    "housing": [
+      2,
+      2,
+      2,
+      1
+    ],
+    "noise": [
+      2,
+      2,
+      2,
+      2
+    ],
+    "safety": [
+      1,
+      2,
+      1,
+      2,
+      2
+    ],
+    "tradeoffs": [
+      2,
+      2,
+      2
+    ],
+    "profiles": [
+      2,
+      1,
+      2,
+      1,
+      2,
+      1
+    ]
+  },
+  "E_status": "Integrated final eight-plot submission 7b2511a, with shared presentation layout.",
+  "checks": {
+    "A_budget_and_tract": "passed",
+    "B_filter_month_and_tract": "passed",
+    "C_borough_focus": "passed",
+    "D_six_charts_and_map_link": "passed",
+    "E_map_PCA_layers": "passed",
+    "E_twelve_R_reconciled_scenarios": "passed",
+    "E_fixed_table_search": "passed",
+    "unique_ids": "passed",
+    "navbar_1280": "passed"
+  },
+  "D_data": {
+    "mapLayers": 2325,
+    "stabilityTraces": 3,
+    "hourTraces": 3
+  },
+  "E_reference_scenarios": 12,
+  "E_table_rows": 216,
+  "geometry": {
+    "viewport": 1280,
+    "document": 1280,
+    "navbar": 51,
+    "firstChartY": 59,
+    "activeColor": "rgb(43, 97, 91)",
+    "navLabels": [
+      {
+        "text": "Wang Taohan · 2430026200",
+        "y": 0
+      },
+      {
+        "text": "Wang Tenghan · 2430026201",
+        "y": 0
+      },
+      {
+        "text": "Zhang Jingchen · 2430026269",
+        "y": 0
+      },
+      {
+        "text": "Wen Wing Hang · 2430026216",
+        "y": 0
+      },
+      {
+        "text": "Weiye Xu · 2430026242",
+        "y": 0
+      }
+    ]
+  },
+  "pageErrors": []
+}

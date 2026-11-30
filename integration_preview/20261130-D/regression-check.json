@@ -1,0 +1,15 @@
+{
+  "same_widget_ids": 38,
+  "changed_widget_data": [
+    "d-quad-map",
+    "d-pair-gaps",
+    "d-pair-threshold",
+    "d-pair-rank",
+    "d-example-hour"
+  ],
+  "other_module_data_unchanged": true,
+  "other_page_sources_unchanged": true,
+  "shared_JS_CSS_unchanged": true,
+  "backup": "/Users/wangtenghan/Desktop/\u5927\u4e09\u4e0a/Introduction to Data Visualisation/Project/Integration_Backups/20261130-D-integration-223341",
+  "html_sha256": "cc9106ef1ffac2016ae7d489cdb8cbabdfdbdd8c98cd8408772acef81c96a1e0"
+}

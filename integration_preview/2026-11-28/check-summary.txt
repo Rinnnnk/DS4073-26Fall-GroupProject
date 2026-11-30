@@ -1,0 +1,4 @@
+Offline browser checks passed: 5 pages, 40 widgets; A budget+tract linkage; B bubble filters+map/box linkage+exclusion lines; C3 borough linkage; D latest 6 charts; E budget/preference controls. No page errors or duplicate IDs.
+Remote main: 096815b
+D branch: 8636eec
+Backup: /Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/Integration_Backups/20261128-230227

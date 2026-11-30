@@ -1,0 +1,1 @@
+2026-11-29: restored original green dashboard and source palette to match completed group PPT. Five pages and all 40 widgets load offline. A/B/C/D/E principal interactions verified; no JavaScript errors or duplicate IDs. Data unchanged.

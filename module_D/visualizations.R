@@ -105,9 +105,9 @@ tradeoff_widgets <- function(d) {
   text <- paste0(p$label, "<br>", show_rent(p$rent), " gross rent<br>",
                  sprintf("%.1f late-night requests per 1,000", p$night_rate))
   quad <- points_by(p, "rent", "night_log", "quad", quad_colors, text)
-  grid_ticks <- c(0, 5, 15, 35, 75, 150, 300, 750)
+  grid_ticks <- c(0, 5, 10, 25, 50, 100, 250, 500)
   quad <- finish(quad, "d-quadrant", "Median gross rent ($)", "Night requests / 1,000 (log scale)",
-    left = 80, y_options = list(tickvals = log1p(grid_ticks), ticktext = grid_ticks),
+    TRUE, left = 80, y_options = list(tickvals = log1p(grid_ticks), ticktext = grid_ticks),
     shapes = list(
       list(type = "line", x0 = d$rent_cut, x1 = d$rent_cut, y0 = 0, y1 = 1, yref = "paper",
            line = list(color = muted, dash = "dash", width = 1)),
@@ -163,7 +163,9 @@ tradeoff_widgets <- function(d) {
     marker = list(color = reach$color, size = 9, line = list(color = "#FFFFFF", width = 1)))
   gaps <- finish(gaps, "d-pair-gaps", "Gap within the pair, relative to the typical gap",
     "Share of pairs at or below", TRUE, left = 84, bottom = 74,
-    x_options = list(type = "log", range = c(-1.8, 2.2)),
+    x_options = list(type = "log", range = c(-1.8, 2.2),
+                     tickvals = c(0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32),
+                     ticktext = c("0.1x", "0.25x", "0.5x", "1x", "2x", "4x", "8x", "16x", "32x")),
     shapes = list(list(type = "line", x0 = 1, x1 = 1, y0 = 0, y1 = 1, yref = "paper",
                        line = list(color = muted, dash = "dot", width = 1.2)),
                   list(type = "line", x0 = 0, x1 = 1, xref = "paper", y0 = 0.9, y1 = 0.9,
@@ -190,14 +192,16 @@ tradeoff_widgets <- function(d) {
       marker = list(color = q$color, size = 9, line = list(color = "#FFFFFF", width = 1.2)),
       hovertemplate = paste0(q$name, "<br>$%{x} window<br>%{y:.1f} requests per 1,000<extra></extra>"))
   }
-  widest <- max(abs(s$thresholds[[2]] - s$thresholds[[3]]))
+  qcols <- c("night_median", "night_p75", "night_p90")
+  flat <- as.matrix(s$thresholds[, ..qcols])
+  widest <- max(abs(flat - flat[1, ][col(flat)]))
   stable <- finish(stable, "d-pair-threshold", "Rent difference allowed inside the pair ($)",
     "Night-report gap within the pair", TRUE, left = 84, bottom = 74,
     x_options = list(tickvals = c(50, 100, 150), ticktext = c("$50", "$100", "$150"),
                      range = c(20, 180)),
     y_options = list(rangemode = "tozero"),
     annotations = list(list(x = 100, y = max(s$thresholds$night_p90) * 1.06,
-      text = sprintf("Every line is flat: widening the window by $100 moves a quantile by under %.1f",
+      text = sprintf("Every line is flat: moving the window from $50 to $150 shifts a quantile by under %.2f requests per 1,000",
                      widest),
       showarrow = FALSE, font = list(size = 10.5, color = muted))))
 
@@ -212,7 +216,9 @@ tradeoff_widgets <- function(d) {
     hovertemplate = paste0(s$example$a, " vs ", s$example$b, "<br>gap %{x:.1f}<br>%{y:.0%} percentile<extra></extra>"))
   rank <- finish(rank, "d-pair-rank", "Night-report gap within the pair (log scale)",
     "Share of pairs at or below", TRUE, left = 84, bottom = 74,
-    x_options = list(type = "log", range = c(-0.6, 3.2)),
+    x_options = list(type = "log", range = c(-0.6, 3.2),
+                     tickvals = c(0.5, 1, 2, 5, 10, 25, 50, 100),
+                     ticktext = c("0.5", "1", "2", "5", "10", "25", "50", "100")),
     shapes = list(list(type = "line", x0 = s$example$night_gap, x1 = s$example$night_gap,
       y0 = 0, y1 = s$example_night_pct / 100, line = list(color = clay, dash = "dot", width = 1.4))),
     annotations = list(list(x = s$example$night_gap, y = s$example_night_pct / 100,

@@ -55,8 +55,7 @@ p <- ggplot(d, aes(x, colour = name)) +
   scale_x_log10(breaks = c(1, 3, 10, 30, 100),
                 labels = c("1x", "3x", "10x", "30x", "100x")) +
   scale_y_continuous(labels = percent, limits = c(-0.03, 1.02), breaks = seq(0, 1, .25)) +
-  labs(title = "How unequal pairs are, on three measures",
-       x = "Gap inside the pair, relative to its typical size", y = "Share of pairs at or below") +
+  labs(x = "Gap inside the pair, relative to its typical size", y = "Share of pairs at or below") +
   th + theme(legend.position = c(0.03, 0.30), legend.justification = c(0, 0.5),
              legend.direction = "vertical", legend.title = element_blank(),
              legend.text = element_text(size = 8, colour = MUTED),
@@ -85,8 +84,7 @@ p3 <- ggplot(base, aes(x, y)) +
   scale_x_log10(breaks = c(0.5, 1, 2, 5, 10, 25, 50, 100),
                 labels = c("0.5", "1", "2", "5", "10", "25", "50", "100")) +
   scale_y_continuous(labels = percent, limits = c(-0.03, 1.10), breaks = seq(0, 1, .25)) +
-  labs(title = "Where one pair sits among 88,183 same-rent pairs",
-       x = "Night-report gap inside the pair (log scale)", y = "Share of pairs at or below") + th
+  labs(x = "Night-report gap inside the pair (log scale)", y = "Share of pairs at or below") + th
 ggsave(file.path(OUT, "d3-rank.png"), p3, width = 5.6, height = 3.1, dpi = 200, bg = PAPER)
 
 # ================= D3 b: hourly curves + gap panel
@@ -118,7 +116,7 @@ top <- ggplot(w) +
            hjust = 0, colour = CLAY, size = 2.8, fontface = "bold") +
   scale_x_continuous(breaks = seq(0, 24, 3), limits = c(0, 23.4)) +
   scale_y_continuous(limits = c(0, 31), breaks = c(0, 10, 20, 30)) +
-  labs(title = "Same rent, different hours", y = "Requests per 1,000") +
+  labs(y = "Requests per 1,000") +
   th + theme(axis.title.x = element_blank(), axis.text.x = element_blank(),
              panel.grid.major.x = element_blank(), plot.margin = margin(8, 14, 0, 8))
 bot <- ggplot(w) +
@@ -159,7 +157,7 @@ top <- ggplot(res) +
            size = 2.7, colour = "#1E8449") +
   scale_y_continuous(limits = c(0, 74), breaks = seq(0, 60, 20)) +
   scale_x_continuous(limits = c(15, 265), breaks = windows) +
-  labs(title = "The answer does not move with the rent window", y = "Night-report gap") +
+  labs(y = "Night-report gap") +
   th + theme(axis.title.x = element_blank(), axis.text.x = element_blank(),
              panel.grid.major.x = element_blank())
 bot <- ggplot(res) +

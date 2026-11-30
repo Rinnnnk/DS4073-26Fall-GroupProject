@@ -1,0 +1,125 @@
+---
+title: "Part D · Same rent, different nights"
+output:
+  flexdashboard::flex_dashboard:
+    orientation: rows
+    vertical_layout: scroll
+    self_contained: true
+    mathjax: null
+    css: dashboard.css
+---
+
+```{r setup, include=FALSE}
+projection_data <- Sys.getenv("NYC_PROJ_DIR")
+if (nzchar(projection_data)) sf::sf_proj_search_paths(projection_data)
+source("scripts/analysis.R")
+source("scripts/widgets.R")
+source("module_D/visualizations.R")
+nyc <- load_analysis()
+charts <- tradeoff_widgets(nyc)
+stopifnot(length(charts) == 6L)
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+```
+
+```{r}
+# One page, six charts: two per question, so each chart answers a different half
+# of the same question. Numbers below the charts match the Part D slides.
+```
+
+Rent & Noise {#tradeoffs data-orientation=rows}
+==========================================
+
+Row
+------------------------------------------
+
+### D1 · Rent and night reporting quadrants
+
+::: {.nyc-viz}
+
+```{r chart-d1a}
+charts[[1]]
+```
+
+:::
+
+<p class="nyc-note">Each dot is a tract; the local fit is almost flat.</p>
+
+```{r rent-sensitivity, results='asis'}
+s <- copy(nyc$tradeoff_check)
+s[, `:=`(tracts = show_n(tracts), correlation = sprintf("%.3f", correlation), high_high = show_pct(high_high))]
+setnames(s, c("Sample", "Tracts", "Spearman ρ", "At/above both medians"))
+htmltools::tags$details(class = "nyc-audit", id = "rent-sensitivity",
+  htmltools::tags$summary("Check $3,500+ rents and unusually high report rates"),
+  htmltools::tags$p("We recalculate the rank correlation between rent and night requests and the share at or above both sample medians. The reporting filter excludes a tract if either its night request rate or its NYPD complaint rate exceeds the original eligible sample's 99th percentile for that measure."),
+  htmltools::HTML(knitr::kable(s, format = "html")),
+  htmltools::tags$p("Use the association to describe tract-level patterns. Individual decisions and typical noise exposure require different measurements.")
+)
+```
+
+### D1 · Where same-rent neighbours disagree
+
+<div class="nyc-controls"><output id="d-selection" aria-live="polite">Select a tract to compare</output></div>
+
+::: {.nyc-viz}
+
+```{r chart-d1b}
+charts[[2]]
+```
+
+:::
+
+<p class="nyc-note">Shaded by the largest gap to a same-rent neighbour.</p>
+
+Row
+------------------------------------------
+
+### D2 · How far apart can two similar-rent tracts be?
+
+::: {.nyc-viz}
+
+```{r chart-d2a}
+charts[[3]]
+```
+
+:::
+
+<p class="nyc-note">Each gap is divided by its own median, so 1x is typical.</p>
+
+### D2 · Does a wider rent window change the answer?
+
+::: {.nyc-viz}
+
+```{r chart-d2b}
+charts[[4]]
+```
+
+:::
+
+<p class="nyc-note">Same quantiles from $25 to $250, while the pairs grow from 23,000 to 206,000.</p>
+
+Row
+------------------------------------------
+
+### D3 · One pair, placed in the distribution
+
+::: {.nyc-viz}
+
+```{r chart-d3a}
+charts[[5]]
+```
+
+:::
+
+<p class="nyc-note">The marked pair sits at the 90th percentile.</p>
+
+### D3 · When in the day the two tracts differ
+
+::: {.nyc-viz}
+
+```{r chart-d3b}
+charts[[6]]
+```
+
+:::
+
+<p class="nyc-note">Shaded band is 22:00-05:59; the gap peaks near 22:00.</p>

@@ -1,0 +1,8 @@
+{
+  "raw_request_reference": "August and September snapshots, remapped against original tract boundaries",
+  "scenarios": 2,
+  "endpoint_values_checked": 40,
+  "fixed_axes": true,
+  "other_B3_charts_unchanged_on_toggle": true,
+  "repeated_toggle_passed": true
+}

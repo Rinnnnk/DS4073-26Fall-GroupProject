@@ -1,0 +1,13 @@
+{
+  "date": "2026-12-01",
+  "baseline": "Integration_Backups/20261201-before-B-code-cleanup/Dashboard.html",
+  "scope": "B only",
+  "B_chart_count": 9,
+  "behavioral_cases": 116,
+  "behavioral_differences": [],
+  "default_state_screenshots_pixel_identical": 9,
+  "fresh_Rmd_rebuild_B_objects_equal": true,
+  "browser_errors": [],
+  "production_files_modified": false,
+  "html_sha256": "9b3385b1e1dc611b1e67998a44446cefa78e6207ae50a433eeac9fa08a3518a9"
+}

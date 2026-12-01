@@ -1,0 +1,102 @@
+B部分逐页讲稿｜与8页截图对应
+Wang Tenghan · 2430026201
+
+英文口播约277词。只朗读“英文口播”部分；中文用于理解，不重复念。时间是排练目标，需按实际语速计时。封面、概览、方法页快速带过。可选的一次B2交互包含在该页时间内，切换耗时就只讲静态图。
+
+第1页｜Part B | Noise complaints
+对应截图：01_Cover.png
+时间：0:00–0:05
+
+英文口播
+My section examines noise complaints as one rental trade-off.
+
+中文对照
+我这一部分研究租房权衡中的噪音举报。
+
+第2页｜Three Questions About Noise
+对应截图：02_Task_Overview.png
+时间：0:05–0:15
+
+英文口播
+The three tasks compare spatial concentration, weekly reporting rhythms, and monthly changes. The aim is to distinguish timing from reporting volume.
+
+中文对照
+三个任务分别比较空间集中、每周举报节律和月度变化，区分举报量与时间偏向。
+
+第3页｜Night reports cluster in particular tracts
+对应截图：03_B1_Night_Map.png
+时间：0:15–0:30
+
+英文口播
+The map shows late-night reports per thousand residents. It includes tracts with at least five hundred residents. The white ring locates tract zero-four-two-zero-zero in the Bronx.
+
+中文对照
+地图表示每千居民夜间举报量，只计算至少500名居民的普查区。白圈标出Bronx的042000。
+
+第4页｜Borough averages hide a wide spread
+对应截图：04_B1_Mix_and_Boxplot.png
+时间：0:30–0:55
+
+英文口播
+The composition chart compares types, while log boxplots show variation within boroughs. This single tract contributes about a quarter of eligible Bronx night reports. Excluding it lowers the pooled rate from sixty-five to forty-nine per thousand, while the tract median barely changes.
+
+中文对照
+构成图比较类型，对数箱线图展示各行政区内部差异。这个普查区贡献约四分之一的合资格Bronx夜间举报，排除后合并费率从约65降到49件/千人，中位数却几乎不变。
+
+第5页｜Noise types follow different reporting rhythms
+对应截图：05_B1_Bubble.png
+时间：0:55–1:30
+
+英文口播
+Each bubble represents a borough-category group. Position compares night-to-day hourly density and weekend-to-weekday daily rates. Area shows annual reports per thousand residents. Color identifies type. These four visual attributes separate timing from volume. Commercial reports concentrate at night and on weekends. Other noise leans toward daytime. The largest residential bubble represents the Bronx.
+
+中文对照
+每个气泡是行政区与类别的组合。横纵位置表示夜间/白天小时密度比与周末/工作日日均比；面积表示年每千人举报量，颜色表示类型。商业类偏夜间、周末，Other noise偏白天，最大的住宅类气泡属于Bronx。
+
+第6页｜Commercial reports peak around midnight
+对应截图：06_B2_Weekly_Rhythms.png
+时间：1:30–2:00（含可选5秒演示）
+
+英文口播
+B2 expands these timing differences. The heatmap and curves use counts per relevant calendar day, so weekdays and weekends are comparable. Commercial reports peak at eleven p.m. on weekdays and midnight on weekends. Midnight belongs to the new day. The Dashboard links category and weekday selections.
+
+中文对照
+B2展开时间差异。热力图和曲线按实际对应日数标准化，工作日与周末才可比。商业类工作日高峰为23:00，周末为00:00。午夜属于新的一天。Dashboard支持类别和星期联动。
+
+第7页｜One tract changes the peak month
+对应截图：07_B3_Monthly_Sensitivity.png
+时间：2:00–2:40
+
+英文口播
+Daily averages account for month length. The dashed line excludes tract zero-four-two-zero-zero, changing the peak from September to June. June averages two thousand four hundred sixty-eight reports, versus September’s two thousand four hundred one. However, August-to-September volume still rises by about four hundred fourteen per day. Night reports also rise while their share falls.
+
+中文对照
+日均量控制月份长短。虚线排除042000后，最高月从9月变成6月：6月约2468件/日，9月约2401件/日。但排除后8到9月仍增加约414件/日；全样本夜间日均上升，占比下降。
+
+第8页｜Methods Used in Part B
+对应截图：08_R_Methods.png
+时间：2:40–2:55，余下5秒交接
+
+英文口播
+In R, data.table computes comparable measures, Leaflet maps tracts, and Plotly draws the linked views. These records describe reporting activity, with uncertainty about actual noise exposure.
+
+中文对照
+R中data.table计算可比指标，Leaflet绘制地图，Plotly绘制可联动的视图。这些记录反映举报活动，不能直接代表实际噪音暴露。
+
+审查口径与背景信息（备查，不现场全部朗读）
+
+这些口径和数字来自项目的计算底稿，用于辅助审查表述，不能仅靠截图独立复算确认。
+
+B1：地图和箱线图使用人口至少500的2,211个普查区，夜间定义为22:00–05:59。042000指Bronx的GEOID 36005042000，人口4,660，夜间举报23,279，占该合资格Bronx样本夜间件数约25.3%。排除后，Bronx合并费率65.45降到49.02件/千人，同时中位数40.55降到40.40。合并费率按总件数/总人口计算，箱线图中的普查区等权；排除情景同时移除该普查区的人口和件数。
+
+第4页左侧构成图是各行政区全年所有时段的举报类别占比，右侧是普查区夜间费率，口径不同。不能将左图解释为夜间类别构成，也不能由区级高值推断所有普查区都高。
+
+高维气泡图：25个行政区×类别组合。横轴=(夜间件数/8小时)/(白天件数/16小时)；纵轴=(周末件数/104天)/(工作日件数/262天)。面积=全年每千人举报量，颜色=举报类别。因此是3个定量属性加1个类别属性。行政区由标注、悬停和筛选识别。面积而非半径与费率成比例，筛选保持固定大小参照。
+
+B2：截图已选择Commercial。热力图按2024年对应星期几实际出现的日数标准化，参考曲线分别按262个工作日和104个周末日标准化。工作日高峰23:00，周末高峰00:00；00:00属于新的日历日，不能称为该日晚上。
+
+B3：全数据最高月是9月，约2,932.0件/日。排除042000后，6月约2,468.0件/日，9月2,400.8件/日，最高月变为6月。但排除后的8到9月仍增加413.8件/日。左图灰色虚线才是排除情景，右图保留全数据的类别夜间占比。全数据8到9月夜间日均1,006.3升到1,340.5，占比49.2%降到45.7%。不要声称右图也已经排除该普查区。排除是敏感性检查，不能据此认定该普查区是错误记录。
+
+R实现：data.table做分组汇总及日数/小时标准化；leaflet绘制普查区地图；plotly绘制气泡、箱线和时间图。浏览器的JavaScript回调负责部分跨图联动。方法页展示简化代码概要，并非可直接独立运行的完整脚本。
+
+研究限制：举报记录反映举报行为，不等于实测噪音强度、具体房屋暴露或个人舒适度。一年数据不足以证明稳定季节机制或因果关系。

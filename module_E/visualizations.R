@@ -1,5 +1,5 @@
 # Module E: Multi-dimensional tract profiles and same-budget preference turnover.
-# Author: Weiye Xu (Student ID: 2430026242)
+# Author: Xu Weiye (Student ID: 2430026242)
 
 profile_names <- c(
   "Profile 1: Budget Rail-Close",

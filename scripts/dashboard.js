@@ -190,6 +190,22 @@ window.HTMLWidgets.addPostRenderHandler(function () {
   }));
   byId('b-month-clear').addEventListener('click', () => selectNoiseMonth(null));
 
+  // B3: both panels switch together; other B3 figures retain their stated samples.
+  const boroughChangePlot = byId('b-noise-borough-change');
+  const boroughChangeSample = byId('b-dumbbell-sample');
+  if (boroughChangePlot && boroughChangeSample) {
+    const compareLayout = JSON.parse(JSON.stringify(boroughChangePlot.layout));
+    boroughChangeSample.addEventListener('change', () => {
+      const state = payload.bBoroughComparison[boroughChangeSample.value];
+      Plotly.react(boroughChangePlot, state.traces, {
+        ...compareLayout, annotations: state.annotations
+      }, {displaylogo: false, responsive: true,
+          modeBarButtonsToRemove: ['lasso2d', 'select2d']}).then(() => {
+        byId('b-dumbbell-status').textContent = state.status;
+      });
+    });
+  }
+
   const tractInfo = new Map(payload.links.map(t => [t.GEOID, t]));
   const highlights = new Map();
 

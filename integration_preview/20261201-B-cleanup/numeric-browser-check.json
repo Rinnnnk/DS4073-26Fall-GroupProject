@@ -1,0 +1,11 @@
+{
+  "ten_windows_matched_R": true,
+  "hour_curves_matched_R": true,
+  "peak_hour": 21,
+  "peak_annotations": 1,
+  "rank_shapes": 2,
+  "quantile_rugs": [
+    320,
+    340
+  ]
+}

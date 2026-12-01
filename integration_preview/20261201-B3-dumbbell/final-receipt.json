@@ -1,0 +1,20 @@
+{
+  "version": "v0.4.1",
+  "date": "2026-12-01",
+  "new_widget": "b-noise-borough-change",
+  "panels": [
+    "night_share",
+    "night_reports_per_calendar_day"
+  ],
+  "scenarios": [
+    "full",
+    "excluded"
+  ],
+  "fixed_axes": true,
+  "reference": "two raw monthly request snapshots, rejoined to original tract polygons",
+  "numeric_endpoint_checks": 40,
+  "original_38_plot_and_table_objects_unchanged": true,
+  "PPT_modified": false,
+  "pushed": false,
+  "html_sha256": "013964b0d19ad08ef2f90a44340945d988ae00e8731f665e19785cdc34aa3cf1"
+}

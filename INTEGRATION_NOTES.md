@@ -1,3 +1,11 @@
+# 2026-12-01 Lab 10模板版
+
+最新入口为Dashboard.Rmd和Dashboard.html。迁移前后37图及1表的数值对象逐项一致。完整代码移入Rmd中的setup及对应绘图块，不再source外部R绘图脚本；使用老师模板的fill布局及嵌入源码入口。详细说明见[Lab 10迁移记录](LAB10_MIGRATION.md)。
+
+以下为此前整合历史。
+
+---
+
 # 2026-11-30 Dashboard 完整整合（A–E）
 
 入口：[Dashboard.html](Dashboard.html)。生成源码：[Dashboard.Rmd](Dashboard.Rmd)。
@@ -32,7 +40,7 @@
 - 十档扫描的40个数值（配对数和三个分位数）及两条24小时曲线与独立R参考逐项一致。地图/散点联动、图层与全页回归通过，浏览器无JavaScript报错。
 - A/B/C/E源页面、全部图表数据和共享JavaScript/CSS与D接入前一致；总计38个图表/表格对象ID不变。
 - 核验：[来源快照](integration_preview/20261130-D/incoming-snapshot.json)、[R计算参考](integration_preview/20261130-D/reference.json)、[数值核验](integration_preview/20261130-D/numeric-browser-check.json)、[浏览器回归](integration_preview/20261130-D/browser-check.json)、[数据回归](integration_preview/20261130-D/regression-check.json)、[D页预览](integration_preview/20261130-D/screenshots/D_Unified.png)。
-- 接入前备份：项目上级目录`Integration_Backups/20261130-D-integration-223341`。本次整合已上传仓库。
+- 接入前备份：项目上级目录`Integration_Backups/20261130-D-integration-223341`。本次本地整合尚未推送远程。
 
 ## 已完成核验
 
@@ -46,7 +54,7 @@
 
 [接入快照](integration_preview/20261130-E/incoming-snapshot.json)、[数据与A–D回归对照](integration_preview/20261130-E/regression-check.json)、[独立R计算的12组预算参考](integration_preview/20261130-E/turnover-reference.json)、[浏览器检查](integration_preview/20261130-E/browser-check.json)、[E页面截图](integration_preview/20261130-E/screenshots/E_Unified.png)。
 
-接入前备份位于 `Integration_Backups/20261130-E-integration-215655`（项目上级目录）。本次整合已上传仓库。
+接入前备份位于 `Integration_Backups/20261130-E-integration-215655`（项目上级目录）。本次本地整合尚未推送远程。
 
 ---
 

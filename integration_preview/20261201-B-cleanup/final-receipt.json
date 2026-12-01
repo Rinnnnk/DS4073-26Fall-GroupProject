@@ -1,0 +1,37 @@
+{
+  "version": "v0.4.2",
+  "B_line_counts": {
+    "before": {
+      "lines": 585,
+      "nonblank_noncomment": 448
+    },
+    "after": {
+      "lines": 347,
+      "nonblank_noncomment": 272
+    },
+    "new_shared_B_preparation_lines": 4,
+    "backup": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/Integration_Backups/20261201-before-B-code-cleanup",
+    "unused_B_setup_lines_removed": 7,
+    "B_shared_link_table_reuses_tract_data": true
+  },
+  "regression": {
+    "objects_compared": 39,
+    "identical_plot_data_layout_config_and_hooks": true,
+    "embedded_source_matches_Rmd": true,
+    "changed": []
+  },
+  "interactive_checks": {
+    "A_budget_and_tract": "passed",
+    "B_filter_month_and_tract": "passed",
+    "C_borough_focus": "passed",
+    "D_six_charts_and_map_link": "passed",
+    "E_map_PCA_layers": "passed",
+    "E_twelve_R_reconciled_scenarios": "passed",
+    "E_fixed_table_search": "passed",
+    "unique_ids": "passed",
+    "navbar_1280": "passed"
+  },
+  "PPT_modified": false,
+  "pushed": false,
+  "html_sha256": "361f30841a17292f2fdb08417f3fe773be50cd6c0a524231f4a95fed5c09d0dd"
+}

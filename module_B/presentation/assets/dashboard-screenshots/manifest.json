@@ -1,0 +1,84 @@
+{
+  "source": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/Dashboard.html",
+  "capture": "Direct browser screenshots; no chart redraw or restyling",
+  "figures": [
+    {
+      "id": "b-noise-bubble",
+      "file": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/module_B/presentation/assets/dashboard-screenshots/B1_Bubble.png",
+      "state": "All boroughs / All types",
+      "bounds": {
+        "x": 819,
+        "y": 177.5625,
+        "width": 758,
+        "height": 344
+      }
+    },
+    {
+      "id": "b-noise-tract-box",
+      "file": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/module_B/presentation/assets/dashboard-screenshots/B1_Boxplot.png",
+      "state": "Tract 042000 selected",
+      "bounds": {
+        "x": 23,
+        "y": 669.40625,
+        "width": 558,
+        "height": 344
+      }
+    },
+    {
+      "id": "b-noise-map",
+      "file": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/module_B/presentation/assets/dashboard-screenshots/B1_Night_Map.png",
+      "state": "Default map; built-in white ring marks 042000",
+      "bounds": {
+        "x": 619,
+        "y": 669.40625,
+        "width": 558,
+        "height": 344
+      }
+    },
+    {
+      "id": "b-noise-clock",
+      "file": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/module_B/presentation/assets/dashboard-screenshots/B2_Commercial_Heatmap.png",
+      "state": "Commercial; no weekday selection",
+      "bounds": {
+        "x": 23,
+        "y": 1207.234375,
+        "width": 558,
+        "height": 344
+      }
+    },
+    {
+      "id": "b-noise-hour",
+      "file": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/module_B/presentation/assets/dashboard-screenshots/B2_Commercial_Hourly.png",
+      "state": "Commercial; weekdays/weekend reference curves",
+      "bounds": {
+        "x": 619,
+        "y": 1205.796875,
+        "width": 558,
+        "height": 344
+      }
+    },
+    {
+      "id": "b-noise-month",
+      "file": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/module_B/presentation/assets/dashboard-screenshots/B3_Monthly_Volume.png",
+      "state": "All original category traces; full data and Excl. 042000",
+      "bounds": {
+        "x": 23,
+        "y": 1670.0625,
+        "width": 558,
+        "height": 344
+      }
+    },
+    {
+      "id": "b-noise-night",
+      "file": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/module_B/presentation/assets/dashboard-screenshots/B3_Monthly_Night_Share.png",
+      "state": "Original Dashboard full-data category traces and labels",
+      "bounds": {
+        "x": 619,
+        "y": 1670.0625,
+        "width": 558,
+        "height": 344
+      }
+    }
+  ],
+  "errors": []
+}

@@ -3,41 +3,569 @@ title: "NYC Rental Trade-offs"
 output:
   flexdashboard::flex_dashboard:
     orientation: rows
-    vertical_layout: scroll
+    vertical_layout: fill
+    social: [ "wechat", "menu" ]
+    source_code: embed
     self_contained: true
     mathjax: null
     css: dashboard.css
 ---
 
+<!-- Based on the supplied Lab 10 Dashboard.Rmd template.
+     All data helpers and plot-building code are included in this Rmd. -->
+
 ```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+library(flexdashboard)
 projection_data <- Sys.getenv("NYC_PROJ_DIR")
 if (nzchar(projection_data)) sf::sf_proj_search_paths(projection_data)
-source("scripts/analysis.R")
-source("scripts/widgets.R")
-source("module_A/housing_analysis.R")
-source("module_A/visualizations.R")
-source("module_B/visualizations.R")
-source("module_C/visualizations.R")
-source("module_D/visualizations.R")
-source("module_E/visualizations.R")
+# Derive shared measures from the reproducible tract and time tables.
+suppressPackageStartupMessages(library(data.table))
+borough_order <- c("Bronx", "Brooklyn", "Manhattan", "Queens", "Staten Island")
+boro_colors <- setNames(c("#9A5A3B", "#217B78", "#284B75", "#7261A1", "#9C761E"), borough_order)
+noise_types <- c("Residential", "Street/sidewalk", "Commercial", "Vehicle", "Other noise")
+noise_colors <- setNames(c("#284B75", "#2E8079", "#9E5D46", "#8673A8", "#A78035"), noise_types)
+quad_labels <- c("Lower rent / fewer reports", "Lower rent / more reports",
+                 "Higher rent / fewer reports", "Higher rent / more reports")
+quad_colors <- setNames(c("#558997", "#A4834B", "#507A5A", "#AD594A"), quad_labels)
+cluster_colors <- c("#2E8079", "#325C87", "#AA673C", "#826699")
+weekdays_short <- c("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+calendar <- data.table(date = seq(as.Date("2024-01-01"), as.Date("2024-12-31"), by = "day"))
+calendar[, month := as.integer(format(date, "%m"))]
+calendar[, weekday := (as.POSIXlt(date)$wday + 6L) %% 7L + 1L]
+show_n <- function(x) formatC(x, digits = 0, format = "f", big.mark = ",")
+show_dollar <- function(x) paste0("$", show_n(x))
+is_top_coded <- function(x) x == 3501
+show_rent <- function(x) ifelse(is_top_coded(x), "$3,500+", show_dollar(x))
+show_pct <- function(x) sprintf("%.1f%%", 100 * x)
+pct_rank <- function(x) 100 * (frank(x, ties.method = "average") - 1) / (length(x) - 1)
+
+sample_masks <- function(profile) {
+  top_coded <- is_top_coded(profile$rent)
+  high_reporting <- profile$night_rate > quantile(profile$night_rate, .99) |
+                    profile$nypd_rate > quantile(profile$nypd_rate, .99)
+  list(
+    "All eligible tracts" = rep(TRUE, nrow(profile)),
+    "Exclude $3,500+ rents" = !top_coded,
+    "Trim the upper tail of both report rates" = !high_reporting,
+    "Apply both exclusions" = !top_coded & !high_reporting
+  )
+}
+
+fit_profile_groups <- function(z, k) {
+  set.seed(4073)
+  kmeans(z, centers = k, nstart = 25L, iter.max = 100L)
+}
+
+adjusted_rand <- function(reference, refit) {
+  # Compare co-membership pairs while correcting for agreement expected by chance.
+  counts <- table(reference, refit)
+  pairs <- function(n) sum(n * (n - 1) / 2)
+  expected <- pairs(rowSums(counts)) * pairs(colSums(counts)) / pairs(sum(counts))
+  (pairs(counts) - expected) /
+    ((pairs(rowSums(counts)) + pairs(colSums(counts))) / 2 - expected)
+}
+
+load_analysis <- function() {
+  tr <- fread("data/tracts.csv", colClasses = list(character = c("GEOID", "tract")))
+  shapes <- suppressWarnings(sf::st_read("data/tract-boundaries.geojson", quiet = TRUE))
+  stopifnot(!anyDuplicated(tr$GEOID), !anyDuplicated(shapes$geoid), setequal(tr$GEOID, shapes$geoid))
+  # Both ranks use the same sample and ordering, and retain the original rates.
+  burden <- tr[!is.na(rent) & computable >= 50 & !is.na(burden_rate)]
+  burden[, rank_gap := pct_rank(burden_rate) - pct_rank(rent)]
+  profile <- tr[profile == TRUE]
+  rent_cut <- median(profile$rent)
+  night_cut <- median(profile$night_rate)
+  profile[, quad := quad_labels[1L + as.integer(night_rate >= night_cut) + 2L * as.integer(rent >= rent_cut)]]
+  profile[, high_rent := rent >= quantile(rent, .75)]
+  favorable <- c("Lower rent", "Fewer night reports", "Fewer NYPD reports", "Closer rail")
+  profile[, `:=`(cost = pct_rank(-rent), quiet = pct_rank(-night_rate),
+                  reports = pct_rank(-nypd_rate), rail = pct_rank(-station_m))]
+  profile[, burden_good := NA_real_]
+  profile[!is.na(burden_rate) & computable >= 50, burden_good := pct_rank(-burden_rate)]
+
+  # Select two upper-quartile tracts in the same borough whose rents are
+  # within USD 100. Maximize separation between the upper/lower night-rate quartiles.
+  high <- profile[high_rent == TRUE & !is_top_coded(rent)]
+  lows <- high[night_rate <= quantile(high$night_rate, .25), .(borough, low = GEOID, low_rent = rent, low_night = night_rate)]
+  highs <- high[night_rate >= quantile(high$night_rate, .75), .(borough, high = GEOID, high_rent = rent, high_night = night_rate)]
+  comparable <- merge(lows, highs, by = "borough", allow.cartesian = TRUE)
+  comparable <- comparable[abs(high_rent - low_rent) <= 100]
+  comparable[, gap := high_night - low_night]
+  exemplar <- comparable[order(-gap, abs(high_rent - low_rent), low, high)][1]
+  examples <- profile[match(c(exemplar$low, exemplar$high), GEOID)]
+  stopifnot(nrow(examples) == 2L, !anyNA(examples$GEOID))
+
+  # Cluster on separate source measures. Log-transform long-tailed spatial
+  # rates and rail distance before applying a common standard deviation scale.
+  feature <- with(profile, cbind(pmin(rent, 3500), log1p(night_rate), log1p(nypd_rate), log1p(station_m), log1p(density)))
+  colnames(feature) <- c("Gross rent", "Night reports", "NYPD reports", "Rail distance", "Population density")
+  z <- scale(feature)
+  fit <- fit_profile_groups(z, 4L)
+  # Label groups in order of mean rent for deterministic display.
+  labels <- order(fit$centers[, 1L])
+  ordered_cluster <- match(fit$cluster, labels)
+  pca <- prcomp(z, center = FALSE, scale. = FALSE)
+  distances <- dist(z)
+  silhouette <- cluster::silhouette(ordered_cluster, distances)
+  candidate_k <- 2:5
+  model_check <- data.table(k = candidate_k, mean_width = vapply(candidate_k, function(k) {
+    if (k == 4L) return(mean(silhouette[, "sil_width"]))
+    groups <- fit_profile_groups(z, k)$cluster
+    mean(cluster::silhouette(groups, distances)[, "sil_width"])
+  }, numeric(1)))
+  samples <- sample_masks(profile)
+  tradeoff_check <- rbindlist(lapply(samples, function(keep) {
+    s <- profile[keep]
+    data.table(tracts = nrow(s),
+      correlation = cor(s$rent, s$night_rate, method = "spearman"),
+      high_high = mean(s$rent >= median(s$rent) & s$night_rate >= median(s$night_rate)))
+  }), idcol = "sample")
+  stability_check <- rbindlist(lapply(samples[-1], function(keep) {
+    refit <- fit_profile_groups(scale(feature[keep, , drop = FALSE]), 4L)
+    data.table(tracts = sum(keep), agreement = adjusted_rand(fit$cluster[keep], refit$cluster))
+  }), idcol = "sample")
+  profile[, `:=`(cluster = ordered_cluster, PC1 = pca$x[, 1L], PC2 = pca$x[, 2L],
+                  silhouette = silhouette[, "sil_width"])]
+  centers <- fit$centers[labels, , drop = FALSE]
+  scores <- pca$sdev^2 / sum(pca$sdev^2)
+  list(tr = tr, shapes = shapes, stations = fread("data/stations.csv"), burden = burden,
+       profile = profile, rent_cut = rent_cut, night_cut = night_cut, favorable = favorable,
+       examples = examples, centers = centers, scores = scores, audit = fread("data/join-audit.csv"),
+       tradeoff_check = tradeoff_check, model_check = model_check, stability_check = stability_check,
+       time = fread("data/noise-time.csv"), tract_hour = fread("data/tract-noise-hour.csv",
+                colClasses = list(character = "GEOID")),
+       law = fread("data/nypd-law.csv"), source_months = fread("data/source-months.csv"))
+}
+
+period_data <- function(d, selected) {
+  clock <- d$time[borough == "All NYC" & (selected == "All types" | type == selected)]
+  matrix_points <- clock[, .(calls = sum(N)), by = .(weekday, hour)]
+  matrix_points <- matrix_points[CJ(weekday = 1:7, hour = 0:23), on = .(weekday, hour)]
+  matrix_points[is.na(calls), calls := 0L]
+  exposure <- calendar[, .(days = .N), by = weekday][order(weekday)]
+  matrix_points[, rate := calls / exposure$days[weekday]]
+  matrix_points
+}
+
+# Reusable, locally rendered Plotly and Leaflet charts for the course dashboard.
+navy <- "#23485F"
+teal <- "#217B78"
+clay <- "#B35F49"
+muted <- "#607582"
+line <- "#DEE7E8"
+paper <- "#FFFFFF"
+
+finish <- function(fig, id, x, y, legend = FALSE, left = 72, bottom = 66,
+                   x_options = list(), y_options = list(), ...) {
+  fig <- plotly::layout(fig,
+    font = list(family = "Arial, sans-serif", size = 12, color = navy),
+    hoverlabel = list(align = "left"), paper_bgcolor = paper, plot_bgcolor = paper,
+    margin = list(l = left, r = 23, t = if (legend) 58 else 17, b = bottom), autosize = TRUE,
+    xaxis = modifyList(list(title = x, gridcolor = line, zerolinecolor = line, automargin = TRUE), x_options),
+    yaxis = modifyList(list(title = y, gridcolor = line, zerolinecolor = line, automargin = TRUE), y_options),
+    showlegend = legend, legend = list(orientation = "h", y = 1.055, yanchor = "bottom", x = 0,
+                                       font = list(size = 11)), ...)
+  fig$elementId <- id
+  fig$height <- 344
+  plotly::config(fig, displaylogo = FALSE, responsive = TRUE,
+                 modeBarButtonsToRemove = c("lasso2d", "select2d"))
+}
+
+points_by <- function(tbl, x, y, group, colors, detail) {
+  fig <- plotly::plot_ly()
+  for (category in names(colors)) {
+    keep <- which(tbl[[group]] == category)
+    if (!length(keep)) next
+    fig <- plotly::add_markers(fig, x = tbl[[x]][keep], y = tbl[[y]][keep],
+      name = category, text = detail[keep], customdata = tbl$GEOID[keep],
+      marker = list(color = colors[[category]], opacity = .65, size = 5.5),
+      hovertemplate = "%{text}<extra></extra>")
+  }
+  fig
+}
+
+geo_map <- function(d, id, value, title, labels, bins = NULL, groups = NULL, stations = FALSE, linked = NULL,
+                    bin_colors = c("#E5F2EE", "#B9D9CC", "#75AEA5", "#327B7A", "#13434F"),
+                    missing_color = "#E4E8E5", border_color = "#FFFFFF", highlight_color = navy) {
+  # Use the bundled geometry for a fully offline map.
+  p <- d$shapes
+  values <- unname(value[p$geoid])
+  filled <- missing_color
+  palette <- if (!is.null(groups)) {
+    leaflet::colorFactor(unname(groups), levels = names(groups), na.color = filled)
+  } else if (!is.null(bins)) {
+    leaflet::colorBin(bin_colors, bins = bins, domain = values, na.color = filled)
+  } else {
+    leaflet::colorNumeric(c("#E4F1EC", "#8EBEB4", "#174B5C"), domain = values, na.color = filled)
+  }
+  display <- unname(labels[p$geoid])
+  default_label <- d$tr$label[match(p$geoid, d$tr$GEOID)]
+  display[is.na(display)] <- paste(default_label[is.na(display)], "· missing or excluded")
+  tooltip <- lapply(strsplit(display, "<br>", fixed = TRUE), function(lines) {
+    htmltools::HTML(paste(htmltools::htmlEscape(lines), collapse = "<br>"))
+  })
+  map <- leaflet::leaflet(p, options = leaflet::leafletOptions(preferCanvas = TRUE, zoomSnap = .25), height = 344)
+  map <- leaflet::addPolygons(map, layerId = p$geoid, fillColor = palette(values), fillOpacity = .93,
+    color = border_color, weight = .6, label = tooltip,
+    labelOptions = leaflet::labelOptions(direction = "auto", className = "nyc-tooltip"),
+    highlightOptions = leaflet::highlightOptions(color = highlight_color, weight = 2, bringToFront = TRUE))
+  if (stations) {
+    s <- d$stations
+    map <- leaflet::addCircleMarkers(map, lng = s$longitude, lat = s$latitude, radius = 2.5,
+      label = paste(s$display_name, "·", s$daytime_routes), fillColor = "#C35C3C", fillOpacity = .8,
+      color = "#FFFFFF", weight = .45)
+  }
+  bin_labels <- function(type, cuts, ...) {
+    if (type != "bin") return(leaflet::labelFormat()(type, cuts, ...))
+    low <- show_n(head(cuts, -1L))
+    high <- tail(cuts, -1L)
+      ifelse(is.infinite(high), paste0(low, "+"), paste(low, show_n(high), sep = "-"))
+  }
+  map <- leaflet::addLegend(map, pal = palette, values = values, title = title, position = "bottomright",
+                            opacity = .92, na.label = "Missing / excluded", labFormat = bin_labels)
+  map <- leaflet::fitBounds(map, -74.26, 40.49, -73.69, 40.92)
+  map$elementId <- id
+  if (!is.null(linked)) {
+    map <- htmlwidgets::onRender(map, "function(el, x, config) {
+      const map = this;
+      window.nycMaps = window.nycMaps || {};
+      window.nycMaps[el.id] = map;
+      config.ids.forEach(id => {
+        const shape = map.layerManager.getLayer('shape', id);
+        if (shape) shape.on('click', () => document.dispatchEvent(
+          new CustomEvent('nyc-tract-select', {detail:{id, map:el.id, plot:config.plot}})));
+      });
+    }", list(ids = p$geoid[!is.na(values)], plot = linked))
+  }
+  map
+}
+
+# A-page denominators are independent of the common sample for Modules D and E.
+housing_data <- function(tr, case_file = "data/acs_b25070_cases.csv") {
+  stopifnot(!anyNA(tr$GEOID), !anyDuplicated(tr$GEOID))
+  rent <- tr[is.finite(rent)]
+  borough_rents <- rent[, .(median_rent = median(rent)), by = borough]
+  income <- rent[is.finite(income)]
+  exact <- income[!is_top_coded(rent) & income != 250001]
+  income_stats <- exact[, .(n = .N, rho = cor(income, rent, method = "spearman")), by = borough]
+
+  # Count each eligible tract once per threshold, including those at the threshold.
+  budgets <- seq(1000L, 3450L, 50L)
+  coverage <- rent[, {
+    count <- findInterval(budgets, sort(rent))
+    .(budget = budgets, count = count, eligible = .N, share = count / .N)
+  }, by = borough]
+  coverage_ranges <- rent[, {
+    ra <- sort(rent)
+    thresholds <- sort(unique(c(min(budgets), ra[ra >= min(budgets) & ra <= max(budgets)], max(budgets))))
+    .(budget = thresholds, share = findInterval(thresholds, ra) / .N,
+      count = findInterval(thresholds, ra), eligible = .N)
+  }, by = borough]
+
+  # Average ranks preserve ties, including the published upper category.
+  burden <- rent[!is.na(computable) & computable >= 50 & is.finite(burden_rate)]
+  burden[, `:=`(rent_rank = pct_rank(rent), burden_rank = pct_rank(burden_rate))]
+  sides <- c("Lower rent / higher burden", "Higher rent / lower burden", "Other eligible tract")
+  burden[, contrast := fcase(
+    rent_rank <= 25 & burden_rank >= 75, sides[1L],
+    rent_rank >= 75 & burden_rank <= 25, sides[2L],
+    default = sides[3L]
+  )]
+  burden[, rank_gap := burden_rank - rent_rank]
+  rent_bounds <- c(burden[rent_rank <= 25, max(rent)], burden[rent_rank >= 75, min(rent)])
+  burden_bounds <- c(burden[burden_rank <= 25, max(burden_rate)], burden[burden_rank >= 75, min(burden_rate)])
+  # Show exact-rent examples only in the ranking, with deterministic tie breaking.
+  gaps <- burden[contrast != sides[3L] & !is_top_coded(rent)][order(-abs(rank_gap), GEOID),
+    head(.SD, 4L), by = contrast][order(rank_gap)]
+
+  # Compare two uncensored estimates in the same borough, with at least 500
+  # computable households in each tract and one example from each corner.
+  cases <- burden[match(c("36061021000", "36061002202"), GEOID)]
+  stopifnot(!anyNA(cases$GEOID), all(cases$borough == "Manhattan"),
+    all(cases$computable >= 500), all(!is_top_coded(cases$rent)), identical(cases$contrast, sides[1:2]))
+  case_bands <- housing_case_bands(cases, case_file)
+
+  stopifnot(setequal(rent$borough, borough_order),
+    all(coverage$count <= coverage$eligible), all(burden$burden_rate %between% c(0, 1)))
+  uncapped <- burden[!is_top_coded(rent)]
+  list(rent = rent, borough_rents = borough_rents,
+       income = income, income_stats = income_stats, income_exact_n = nrow(exact),
+       income_rho = cor(exact$income, exact$rent, method = "spearman"),
+       coverage = coverage, coverage_ranges = coverage_ranges, default_budget = 2000L,
+       burden = burden, sides = sides, gaps = gaps, cases = cases, case_bands = case_bands,
+       rent_bounds = rent_bounds, burden_bounds = burden_bounds,
+       burden_rho = cor(burden$rent, burden$burden_rate, method = "spearman"),
+       burden_rho_exact = cor(uncapped$rent, uncapped$burden_rate, method = "spearman"))
+}
+
+# The bundled two-row extract retains ACS source fields. Pool 002–006 below
+# 30%, 007–009 at 30% to under 50%, and 010 at 50% or above. Remove 011 from
+# the denominator because the Census could not compute the ratio.
+housing_case_bands <- function(cases, path) {
+  variables <- sprintf("B25070_E%03d", seq_len(11L))
+  raw <- fread(path, colClasses = list(character = "GEO_ID"))
+  stopifnot(!anyDuplicated(raw$GEO_ID), setequal(raw$GEO_ID, paste0("1400000US", cases$GEOID)))
+  raw <- raw[match(paste0("1400000US", cases$GEOID), GEO_ID)]
+  counts <- as.matrix(raw[, ..variables])
+  stopifnot(!anyNA(counts), all(counts >= 0))
+  bands <- data.table(
+    name = cases$NTA,
+    under_30 = rowSums(counts[, 2:6, drop = FALSE]),
+    moderate = rowSums(counts[, 7:9, drop = FALSE]),
+    severe = counts[, 10L],
+    computable = counts[, 1L] - counts[, 11L]
+  )
+  stopifnot(all(bands$under_30 + bands$moderate + bands$severe == bands$computable),
+    all(bands$computable == cases$computable),
+    isTRUE(all.equal((bands$moderate + bands$severe) / bands$computable, cases$burden_rate)))
+  bands
+}
+
+# Preserve upper-category labels in tooltips for both ACS measures.
+show_income <- function(x) ifelse(x == 250001, "$250,000+", show_dollar(x))
+
+housing_borough_labels <- function(map) {
+    leaflet::addLabelOnlyMarkers(map, lng = c(-73.882, -73.954, -73.97, -73.805, -74.155), lat = c(40.862, 40.647, 
+        40.783, 40.744, 40.58), label = borough_order, labelOptions = leaflet::labelOptions(noHide = TRUE, direction = "center", 
+        textOnly = TRUE, className = "a-borough-map-label"))
+}
+
+housing_budget_matrix <- function(coverage, default_budget, marker_trace) {
+    ordered <- coverage[order(budget, match(borough, borough_order))]
+    by_budget <- split(ordered, ordered$budget)
+    rows <- lapply(by_budget, function(s) list(shares = s$share, labels = show_pct(s$share), counts = paste(show_n(s$count), 
+        "of", show_n(s$eligible), "tracts"), total = show_n(sum(s$count)), title = show_dollar(s$budget[1L])))
+    available <- as.integer(names(rows))
+    scenarios <- lapply(available, function(budget) {
+        limits <- range(available)
+        if (budget == limits[1L]) 
+            return(budget + c(0, 250, 500))
+        if (budget == limits[2L]) 
+            return(budget + c(-500, -250, 0))
+        pmin(limits[2L], pmax(limits[1L], budget + c(-250, 0, 250)))
+    })
+    names(scenarios) <- names(rows)
+    first <- scenarios[[as.character(default_budget)]]
+    snapshots <- rows[as.character(first)]
+    n_boroughs <- length(borough_order)
+    z <- vapply(snapshots, function(s) s$shares, numeric(n_boroughs))
+    labels <- vapply(snapshots, function(s) s$labels, character(n_boroughs))
+    hover <- vapply(snapshots, function(s) {
+        paste0(borough_order, " · ", s$title, "<br>", s$labels, "<br>", s$counts)
+    }, character(n_boroughs))
+    coordinates <- which(matrix(TRUE, n_boroughs, length(first)), arr.ind = TRUE)
+    label_cutoff <- 0.631
+    annotations <- lapply(seq_len(nrow(coordinates)), function(k) list(x = coordinates[k, "col"] - 1L, y = coordinates[k, 
+        "row"] - 1L, text = labels[k], showarrow = FALSE, font = list(size = 13, color = if (z[k] >= label_cutoff) "#FFFFFF" else "#000000")))
+    selected <- match(default_budget, first) - 1L
+    outline <- list(type = "rect", x0 = selected - 0.48, x1 = selected + 0.48, y0 = -0.48, y1 = n_boroughs - 0.52, 
+        line = list(color = "#173743", width = 2))
+    palette <- list(list(0, "#F1F8F5"), list(0.45, "#9DD0C2"), list(0.64, "#327E78"), list(1, "#124A51"))
+    figure <- plotly::plot_ly(type = "heatmap", x = 0:2, y = seq_len(n_boroughs) - 1L, z = z, zmin = 0, zmax = 1, 
+        colorscale = palette, xgap = 3, ygap = 3, showscale = FALSE, text = hover, hovertemplate = "%{text}<extra></extra>")
+    figure <- finish(figure, "a-budget-matrix", "", "", left = 102, bottom = 42, x_options = list(range = c(-0.5, 
+        2.5), tickvals = 0:2, showgrid = FALSE, fixedrange = TRUE, ticktext = vapply(snapshots, function(s) s$title, 
+        character(1L))), y_options = list(range = c(n_boroughs - 0.5, -0.5), tickvals = seq_len(n_boroughs) - 1L, 
+        ticktext = borough_order, showgrid = FALSE, fixedrange = TRUE), annotations = annotations, shapes = list(outline))
+    htmlwidgets::onRender(figure, paste(readLines("module_A/budget.js", warn = FALSE), collapse = "\n"), list(rows = rows, 
+        scenarios = scenarios, boroughs = borough_order, markerTrace = marker_trace, labelCutoff = label_cutoff))
+}
+noise_monthly_summary <- function(time) {
+    by_type <- time[borough == "All NYC", .(calls = sum(N), night = sum(N[hour >= 22L | hour < 6L])), by = .(month, 
+        type)]
+    month_days <- tabulate(calendar$month)
+    by_type[, `:=`(rate, calls/month_days[month])]
+    overall <- by_type[, .(calls = sum(calls), night = sum(night), rate = sum(rate)), by = month][order(month)]
+    overall[, `:=`(night_share = night/calls, night_per_day = night/month_days[month])]
+    by_borough <- time[borough %in% borough_order, .(calls = sum(N), night = sum(N[hour >= 22L | hour < 6L])), 
+        by = .(borough, month)][order(month)]
+    by_borough[, `:=`(rate = calls/month_days[month], night_share = night/calls)]
+    borough_shift <- by_borough[month %in% 8:9, .(share_change = diff(night_share)), by = borough]
+    pair <- overall[month %in% 8:9]
+    gain <- diff(pair$rate)
+    contributions <- by_type[month %in% 8:9][order(month), .(change = diff(rate)), by = type][order(-change)]
+    stopifnot(isTRUE(all.equal(sum(contributions$change), gain)))
+    list(by_type = by_type, overall = overall, pair = pair, gain = gain, by_borough = by_borough, borough_shift = borough_shift, 
+        residential_share = contributions[type == "Residential", change]/gain)
+}
+
+noise_profile_data <- function(time, tr) {
+    observations <- time[borough %in% borough_order]
+    exposure <- calendar[, .N, by = month][order(month)]$N
+    weekend_days <- calendar[weekday >= 6L, .N]
+    weekday_days <- calendar[weekday < 6L, .N]
+    population <- tr[, .(residents = sum(population, na.rm = TRUE)), by = borough]
+    summary <- observations[, .(calls = sum(N), night = sum(N[hour >= 22L | hour < 6L]), day = sum(N[hour >= 6L & 
+        hour < 22L]), weekend = sum(N[weekday >= 6L]), weekday = sum(N[weekday < 6L])), by = .(borough, type)]
+    months <- observations[, .(calls = sum(N)), by = .(borough, type, month)]
+    months <- months[CJ(borough = borough_order, type = noise_types, month = 1:12), on = .(borough, type, month)]
+    months[is.na(calls), `:=`(calls, 0)]
+    months[, `:=`(daily, calls/exposure[month])]
+    variation <- months[, .(monthly_cv = sd(daily)/mean(daily)), by = .(borough, type)]
+    summary <- merge(merge(summary, population, by = "borough"), variation, by = c("borough", "type"))
+    summary[, `:=`(annual_rate = calls/residents * 1000, night_multiplier = (night/8)/(day/16), weekend_multiplier = (weekend/weekend_days)/(weekday/weekday_days), 
+        color_id = match(type, noise_types) - 1L)]
+    setorder(summary, color_id, borough)
+    stopifnot(nrow(summary) == 25L, !anyDuplicated(summary[, .(borough, type)]), all(is.finite(as.matrix(summary[, 
+        .(annual_rate, night_multiplier, weekend_multiplier, monthly_cv)]))))
+    summary
+}
+
+noise_bubble_labels <- function(profiles) {
+    specs <- list(list(borough = "Bronx", type = "Residential", label = "Bronx · Residential", ax = 22, ay = 38), 
+        list(borough = "Queens", type = "Commercial", label = "Queens · Commercial", ax = -12, ay = 30), list(borough = "Staten Island", 
+            type = "Commercial", label = "Staten I. · Commercial", ax = -38, ay = -15), list(borough = "Manhattan", 
+            type = "Other noise", label = "Manhattan · Other noise", ax = 42, ay = 35))
+    Filter(Negate(is.null), lapply(specs, function(spec) {
+        row <- profiles[borough == spec$borough & type == spec$type]
+        if (!nrow(row)) 
+            return(NULL)
+        list(x = row$night_multiplier, y = row$weekend_multiplier, text = spec$label, showarrow = TRUE, ax = spec$ax, 
+            ay = spec$ay, arrowhead = 0, arrowwidth = 1, arrowcolor = noise_colors[[spec$type]], font = list(size = 10, 
+                color = noise_colors[[spec$type]]), bgcolor = "rgba(255,255,255,0.88)", borderpad = 2)
+    }))
+}
+
+noise_hotspot_summary <- function(tr) {
+    monthly <- fread("data/noise-tract-month-type.csv", colClasses = c(GEOID = "character"))
+    record_audit <- fread("data/noise-hotspot-record-audit.csv")
+    scenarios <- list(`All records` = monthly, `Exclude tract 042000` = monthly[is.na(GEOID) | GEOID != "36005042000"])
+    days <- tabulate(calendar$month)
+    summary <- rbindlist(lapply(scenarios, function(x) {
+        m <- x[, .(calls = sum(calls), night = sum(night)), by = month][order(month)]
+        m[, `:=`(daily = calls/days[month], night_daily = night/days[month], share = night/calls)]
+        p <- m[month %in% 8:9]
+        residential <- x[month %in% 8:9 & type == "Residential", .(daily = sum(calls)/days[month[1]]), by = month][order(month)]
+        data.table(peak = month.name[m[which.max(daily), month]], increase = diff(p$daily), residential_share = diff(residential$daily)/diff(p$daily), 
+            aug_night = p$night_daily[1], sep_night = p$night_daily[2], aug_share = p$share[1], sep_share = p$share[2])
+    }), idcol = "sample")
+    excluded_curve <- scenarios[[2]][, .(calls = sum(calls), night = sum(night)), by = month][order(month)]
+    excluded_curve[, `:=`(rate = calls/days[month], night_per_day = night/days[month], night_share = night/calls)]
+    excluded_residential <- scenarios[[2]][type == "Residential", .(calls = sum(calls)), by = month][order(month)]
+    excluded_residential[, `:=`(rate, calls/days[month])]
+    excluded_borough <- scenarios[[2]][borough %in% borough_order, .(calls = sum(calls), night = sum(night)), by = .(borough, 
+        month)][order(borough, month)]
+    excluded_borough[, `:=`(night_share = night/calls, night_per_day = night/days[month])]
+    eligible <- tr[is.finite(night_rate)]
+    hotspot <- eligible[GEOID == "36005042000"]
+    bronx <- eligible[borough == "Bronx"]
+    boro_table <- rbindlist(lapply(c(FALSE, TRUE), function(exclude) {
+        x <- bronx[!exclude | GEOID != "36005042000"]
+        data.table(sample = if (exclude) 
+            "Exclude tract 042000"
+        else "All eligible Bronx tracts", tracts = nrow(x), reports = sum(x$night_count), residents = sum(x$population), 
+            rate = 1000 * sum(x$night_count)/sum(x$population), median = median(x$night_rate))
+    }))
+    ratios <- rbindlist(lapply(scenarios, function(x) {
+        x[borough == "Bronx", .(night = sum(night), day = sum(calls - night)), by = type][, `:=`(ratio, 2 * night/day)]
+    }), idcol = "sample")
+    ratio_comparison <- dcast(ratios, type ~ sample, value.var = "ratio")
+    list(monthly = summary, excluded_curve = excluded_curve, excluded_residential = excluded_residential, excluded_borough = excluded_borough, 
+        bronx = boro_table, ratios = ratio_comparison, hotspot = hotspot, record_audit = record_audit, bronx_share = hotspot$night_count/sum(bronx$night_count), 
+        coordinate_share = record_audit[metric == "largest_coordinate_count", value]/record_audit[metric == "all_reports", 
+            value])
+}
+
+pair_gaps <- function(d, threshold = 100) {
+    p <- copy(d$profile)[!is_top_coded(rent) & !is.na(rent) & !is.na(night_rate) & !is.na(nypd_rate) & !is.na(station_m), 
+        .(GEOID, borough, label, rent, night_rate, nypd_rate, station_m)]
+    left <- copy(p)
+    right <- copy(p)
+    setnames(left, c("GEOID", "label", "rent", "night_rate", "nypd_rate", "station_m"), c("a", "a_label", "a_rent", 
+        "a_night", "a_nypd", "a_station"))
+    setnames(right, c("GEOID", "label", "rent", "night_rate", "nypd_rate", "station_m"), c("b", "b_label", "b_rent", 
+        "b_night", "b_nypd", "b_station"))
+    pairs <- merge(left, right, by = "borough", allow.cartesian = TRUE)
+    pairs <- pairs[a < b]
+    pairs[, `:=`(rent_gap, abs(a_rent - b_rent))]
+    pairs <- pairs[rent_gap <= threshold]
+    pairs[, `:=`(night_gap = abs(a_night - b_night), nypd_gap = abs(a_nypd - b_nypd), station_gap = abs(a_station - 
+        b_station))]
+    pairs[]
+}
+
+ordinal <- function(x) {
+    x <- as.integer(round(x))
+    suffix <- if (x%%100 %in% 11:13) 
+        "th"
+    else c("th", "st", "nd", "rd")[x%%10 + 1]
+    paste0(x, suffix)
+}
+
+ecdf_points <- function(x, n = 180) {
+    probs <- seq(0.01, 0.99, length.out = n)
+    data.table(x = as.numeric(quantile(x, probs, type = 1)), y = probs)
+}
+
+pair_thresholds <- function(d, thresholds = c(50, 100, 150)) {
+    rbindlist(lapply(thresholds, function(t) {
+        p <- pair_gaps(d, t)
+        data.table(threshold = t, pairs = nrow(p), night_median = median(p$night_gap), night_p75 = as.numeric(quantile(p$night_gap, 
+            0.75)), night_p90 = as.numeric(quantile(p$night_gap, 0.9)), nypd_median = median(p$nypd_gap), station_median = median(p$station_gap))
+    }))
+}
+
+pick_example <- function(p, target_quantile = 0.9) {
+    target <- as.numeric(quantile(p$night_gap, target_quantile))
+    band <- as.numeric(quantile(p$station_gap, c(0.25, 0.75)))
+    cand <- p[rent_gap <= 50 & station_gap >= band[1] & station_gap <= band[2] & pmin(a_rent, b_rent) >= 1200 & 
+        pmax(a_rent, b_rent) <= 2600]
+    cand[order(abs(night_gap - target), a, b)][1]
+}
+
+pair_summary <- function(d) {
+    p <- pair_gaps(d, 100)
+    bands <- pair_thresholds(d)
+    example <- pick_example(p)
+    pct <- function(v, x) 100 * mean(v <= x)
+    ex_rows <- d$profile[match(c(example$a, example$b), GEOID)]
+    hour <- d$tract_hour[GEOID %in% ex_rows$GEOID]
+    hour <- hour[CJ(GEOID = ex_rows$GEOID, hour = 0:23), on = .(GEOID, hour)]
+    hour[is.na(N), `:=`(N, 0L)]
+    hour[, `:=`(rate, 1000 * N/ex_rows$population[match(GEOID, ex_rows$GEOID)])]
+    wide <- dcast(hour, hour ~ GEOID, value.var = "rate")
+    gap <- abs(wide[[2]] - wide[[3]])
+    night_hours <- c(22L, 23L, 0:5)
+    sweep <- data.table::rbindlist(lapply(seq(25, 250, by = 25), function(w) {
+        q <- pair_gaps(d, w)$night_gap
+        data.table::data.table(window = w, pairs = length(q), median = median(q), p75 = as.numeric(quantile(q, 
+            0.75)), p90 = as.numeric(quantile(q, 0.9)))
+    }))
+    list(sweep = sweep, pairs = p, thresholds = bands, example = example, example_rows = ex_rows, n_pairs = nrow(p), 
+        tracts = uniqueN(c(p$a, p$b)), night_median = median(p$night_gap), night_p90 = as.numeric(quantile(p$night_gap, 
+            0.9)), share_large = mean(p$night_gap >= 50), share_25 = mean(p$night_gap >= 25), nypd_median = median(p$nypd_gap), 
+        station_median = median(p$station_gap), gap_reach = c(night = as.numeric(quantile(p$night_gap, 0.9))/median(p$night_gap), 
+            nypd = as.numeric(quantile(p$nypd_gap, 0.9))/median(p$nypd_gap), rail = as.numeric(quantile(p$station_gap, 
+                0.9))/median(p$station_gap)), station_1km = mean(p$station_gap >= 1000), share_station_500 = mean(p$station_gap >= 
+            500), max_pairs_tract = max(table(c(p$a, p$b))), example_night_pct = pct(p$night_gap, example$night_gap), 
+        example_nypd_pct = pct(p$nypd_gap, example$nypd_gap), example_station_pct = pct(p$station_gap, example$station_gap), 
+        example_hour = data.table(hour = wide$hour, gap = gap), night_share_of_gap = sum(gap[wide$hour %in% night_hours])/sum(gap))
+}
+
+d_blue <- "#1B4F72"
+
+d_orange <- "#C0552B"
+
+d_green <- "#1E8449"
+
+d_purple <- "#7D3C98"
+profile_names <- c("Profile 1: Budget Rail-Close", "Profile 2: Quiet Outer-Rail", "Profile 3: Quiet Rail-Access", 
+    "Profile 4: High-Rent Core")
+
+
 nyc <- load_analysis()
-b1_medians <- nyc$tr[borough %in% c("Bronx", "Manhattan") & is.finite(night_rate),
-  .(median_rate = median(night_rate)), by = borough]
-b2_days <- calendar[, .(days = .N), by = .(weekend = weekday >= 6L)]
-b2_residential <- period_data(nyc, "Residential")[, .(calls = sum(calls)),
-  by = .(weekend = weekday >= 6L, hour)]
-b2_residential[b2_days, daily := calls / i.days, on = "weekend"]
-b2_peaks <- b2_residential[order(-daily, hour), .SD[1L], by = weekend]
 b3 <- noise_monthly_summary(nyc$time)
 b_audit <- noise_hotspot_summary(nyc$tr)
 b_profiles <- noise_profile_data(nyc$time, nyc$tr)
+# B-only shared inputs: prepare once; plot construction remains in each chart block.
+b_weekly <- period_data(nyc, "All types")
+b_weekday_counts <- calendar[, .N, by = weekday][match(1:7, weekday), N]
+b_tracts <- nyc$tr[is.finite(night_rate)]
+b_tracts[, borough_share := night_count / sum(night_count), by = borough]
 housing <- housing_data(nyc$tr)
-housing_charts <- housing_widgets(nyc, housing)
 housing_author <- "王韬涵 / 2430026200"
-charts <- list(housing_charts, noise_widgets(nyc, b3, b_profiles, b_audit), safety_widgets(nyc),
-               tradeoff_widgets(nyc), profile_widgets(nyc))
-stopifnot(identical(lengths(charts), c(7L, 8L, 8L, 6L, 8L)))
-dp <- attr(charts[[4]], "summary")
+dp <- pair_summary(nyc)
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
 qa_noise <- nyc$audit[source == "311 noise"]
 qa_nypd <- nyc$audit[source == "NYPD"]
@@ -59,7 +587,25 @@ Row
 ::: {.nyc-viz}
 
 ```{r a-rent-map}
-housing_charts$rent_map
+local({
+d <- nyc
+a <- housing
+
+t <- a$rent
+
+rent_tip <- paste0(t$label, "<br>", t$NTA, "<br>Median gross rent: ", show_rent(t$rent), "<br>Median household income: ", 
+    ifelse(is.finite(t$income), show_income(t$income), "unavailable"))
+
+rent_map <- geo_map(d, "a-rent-map", setNames(t$rent, t$GEOID), "Monthly gross rent", setNames(rent_tip, t$GEOID), 
+    c(0, 1250, 1750, 2250, 2750, Inf))
+
+rent_map <- housing_borough_labels(rent_map)
+
+rent_map <- htmlwidgets::onRender(rent_map, paste(readLines("module_A/tract-link.js", warn = FALSE), collapse = "\n"), 
+    list(ids = d$shapes$geoid))
+
+rent_map
+})
 ```
 
 :::
@@ -69,7 +615,37 @@ housing_charts$rent_map
 ::: {.nyc-viz}
 
 ```{r a-income-rent}
-housing_charts$income_rent
+local({
+d <- nyc
+a <- housing
+
+i <- a$income
+
+rent_axis <- list(tickvals = c(500, 1000, 1500, 2000, 2500, 3000, 3501), ticktext = c("$500", "$1,000", "$1,500", 
+    "$2,000", "$2,500", "$3,000", "$3,500+"))
+
+income_axis <- list(tickvals = c(0, 50000, 1e+05, 150000, 2e+05, 250001), ticktext = c("$0", "$50k", "$100k", "$150k", 
+    "$200k", "$250k+"))
+
+relation <- plotly::plot_ly()
+
+for (boro in borough_order) {
+    group <- i[borough == boro]
+    details <- paste0(group$label, "<br>", group$NTA, "<br>Annual median household income: ", show_income(group$income), 
+        "<br>Monthly median gross rent: ", show_rent(group$rent))
+    relation <- plotly::add_markers(relation, x = group$income, y = group$rent, name = boro, text = details, customdata = group$GEOID, 
+        hovertemplate = "%{text}<extra></extra>", marker = list(color = boro_colors[[boro]], opacity = 0.62, size = 6, 
+            symbol = ifelse(is_top_coded(group$rent) | group$income == 250001, "diamond-open", "circle")))
+}
+
+relation <- plotly::add_markers(relation, x = NA, y = NA, name = "Selected tract", showlegend = FALSE, hoverinfo = "skip", 
+    marker = list(color = "#173743", symbol = "circle-open", size = 15, line = list(width = 2.5)))
+
+relation <- finish(relation, "a-income-rent", "Annual median household income", "Monthly median gross rent", TRUE, 
+    left = 85, x_options = income_axis, y_options = rent_axis)
+
+relation
+})
 ```
 
 :::
@@ -87,7 +663,49 @@ Row
 ::: {.nyc-viz}
 
 ```{r a-coverage-curve}
-housing_charts$coverage
+local({
+d <- nyc
+a <- housing
+
+i <- a$income
+
+relation <- plotly::plot_ly()
+
+for (boro in borough_order) {
+    group <- i[borough == boro]
+    details <- paste0(group$label, "<br>", group$NTA, "<br>Annual median household income: ", show_income(group$income), 
+        "<br>Monthly median gross rent: ", show_rent(group$rent))
+    relation <- plotly::add_markers(relation, x = group$income, y = group$rent, name = boro, text = details, customdata = group$GEOID, 
+        hovertemplate = "%{text}<extra></extra>", marker = list(color = boro_colors[[boro]], opacity = 0.62, size = 6, 
+            symbol = ifelse(is_top_coded(group$rent) | group$income == 250001, "diamond-open", "circle")))
+}
+
+coverage <- plotly::plot_ly()
+
+for (boro in borough_order) {
+    s <- a$coverage_ranges[borough == boro]
+    detail <- paste(show_n(s$count), "of", show_n(s$eligible), "tracts")
+    coverage <- plotly::add_lines(coverage, x = s$budget, y = s$share, name = boro, line = list(color = boro_colors[[boro]], 
+        shape = "hv", width = 2.25), customdata = detail, hovertemplate = "$%{x:,.0f}<br>%{y:.1%} · %{customdata}<extra>%{fullData.name}</extra>")
+}
+
+start <- a$coverage[budget == a$default_budget][match(borough_order, borough)]
+
+coverage <- plotly::add_markers(coverage, x = rep(a$default_budget, nrow(start)), y = start$share, name = "Selected budget", 
+    showlegend = FALSE, text = paste0(start$borough, "<br>", show_pct(start$share), " within budget"), marker = list(color = unname(boro_colors[start$borough]), 
+        size = 8, line = list(color = "#FFFFFF", width = 1)), hovertemplate = "%{text}<extra></extra>")
+
+budget_line <- function(x) list(type = "line", xref = "x", yref = "paper", x0 = x, x1 = x, y0 = 0, y1 = 1, line = list(color = muted, 
+    dash = "dot", width = 1.6))
+
+coverage <- finish(coverage, "a-rent-coverage", "Monthly gross rent ceiling", "Eligible tracts within budget", 
+    TRUE, left = 79, x_options = list(tickprefix = "$", separatethousands = TRUE, range = c(900, 3525)), y_options = list(tickformat = ".0%", 
+        range = c(0, 1)), shapes = list(budget_line(a$default_budget)))
+
+coverage <- plotly::layout(coverage, legend = list(itemclick = FALSE, itemdoubleclick = FALSE))
+
+coverage
+})
 ```
 
 :::
@@ -104,7 +722,51 @@ housing_charts$coverage
 ::: {.nyc-viz}
 
 ```{r a-budget-matrix}
-housing_charts$budget_matrix
+local({
+d <- nyc
+a <- housing
+
+i <- a$income
+
+relation <- plotly::plot_ly()
+
+for (boro in borough_order) {
+    group <- i[borough == boro]
+    details <- paste0(group$label, "<br>", group$NTA, "<br>Annual median household income: ", show_income(group$income), 
+        "<br>Monthly median gross rent: ", show_rent(group$rent))
+    relation <- plotly::add_markers(relation, x = group$income, y = group$rent, name = boro, text = details, customdata = group$GEOID, 
+        hovertemplate = "%{text}<extra></extra>", marker = list(color = boro_colors[[boro]], opacity = 0.62, size = 6, 
+            symbol = ifelse(is_top_coded(group$rent) | group$income == 250001, "diamond-open", "circle")))
+}
+
+coverage <- plotly::plot_ly()
+
+for (boro in borough_order) {
+    s <- a$coverage_ranges[borough == boro]
+    detail <- paste(show_n(s$count), "of", show_n(s$eligible), "tracts")
+    coverage <- plotly::add_lines(coverage, x = s$budget, y = s$share, name = boro, line = list(color = boro_colors[[boro]], 
+        shape = "hv", width = 2.25), customdata = detail, hovertemplate = "$%{x:,.0f}<br>%{y:.1%} · %{customdata}<extra>%{fullData.name}</extra>")
+}
+
+start <- a$coverage[budget == a$default_budget][match(borough_order, borough)]
+
+coverage <- plotly::add_markers(coverage, x = rep(a$default_budget, nrow(start)), y = start$share, name = "Selected budget", 
+    showlegend = FALSE, text = paste0(start$borough, "<br>", show_pct(start$share), " within budget"), marker = list(color = unname(boro_colors[start$borough]), 
+        size = 8, line = list(color = "#FFFFFF", width = 1)), hovertemplate = "%{text}<extra></extra>")
+
+budget_line <- function(x) list(type = "line", xref = "x", yref = "paper", x0 = x, x1 = x, y0 = 0, y1 = 1, line = list(color = muted, 
+    dash = "dot", width = 1.6))
+
+coverage <- finish(coverage, "a-rent-coverage", "Monthly gross rent ceiling", "Eligible tracts within budget", 
+    TRUE, left = 79, x_options = list(tickprefix = "$", separatethousands = TRUE, range = c(900, 3525)), y_options = list(tickformat = ".0%", 
+        range = c(0, 1)), shapes = list(budget_line(a$default_budget)))
+
+coverage <- plotly::layout(coverage, legend = list(itemclick = FALSE, itemdoubleclick = FALSE))
+
+budget_matrix <- housing_budget_matrix(a$coverage, a$default_budget, length(borough_order))
+
+budget_matrix
+})
 ```
 
 :::
@@ -117,7 +779,47 @@ Row
 ::: {.nyc-viz}
 
 ```{r a-burden-scatter}
-housing_charts$burden_scatter
+local({
+d <- nyc
+a <- housing
+
+b <- a$burden
+
+contrast_colors <- setNames(c("#A54D39", "#216F70", "#9BABAE"), a$sides)
+
+rent_axis <- list(tickvals = c(500, 1000, 1500, 2000, 2500, 3000, 3501), ticktext = c("$500", "$1,000", "$1,500", 
+    "$2,000", "$2,500", "$3,000", "$3,500+"))
+
+shown <- b[order(match(contrast, rev(a$sides)))]
+
+labels <- paste0(shown$label, "<br>", shown$NTA, "<br>Rent: ", show_rent(shown$rent), " (", sprintf("%.1f", shown$rent_rank), 
+    "th percentile)<br>Burden: ", show_pct(shown$burden_rate), " (", sprintf("%.1f", shown$burden_rank), "th percentile)<br>", 
+    show_n(shown$computable), " computable renter households")
+
+burden_scatter <- plotly::plot_ly()
+
+for (category in rev(a$sides)) {
+    keep <- which(shown$contrast == category)
+    burden_scatter <- plotly::add_markers(burden_scatter, x = shown$rent[keep], y = shown$burden_rate[keep], text = labels[keep], 
+        name = category, legendrank = match(category, a$sides), marker = list(color = contrast_colors[[category]], 
+            size = 6, opacity = if (category == a$sides[3L]) 0.42 else 0.82), hovertemplate = "%{text}<extra></extra>")
+}
+
+outlines <- plotly::add_markers(burden_scatter, x = a$cases$rent, y = a$cases$burden_rate, text = paste0(a$cases$label, 
+    "<br>", a$cases$NTA, "<br>Median rent: ", show_rent(a$cases$rent), "<br>Rent burden: ", show_pct(a$cases$burden_rate)), 
+    hovertemplate = "%{text}<extra>Case study</extra>", marker = list(color = navy, symbol = "circle-open", size = 14, 
+        line = list(width = 2)), showlegend = FALSE)
+
+corner <- function(x0, x1, y0, y1, fill) list(type = "rect", x0 = x0, x1 = x1, y0 = y0, y1 = y1, layer = "below", 
+    line = list(width = 0), fillcolor = grDevices::adjustcolor(fill, 0.12))
+
+burden_scatter <- finish(outlines, "a-rent-burden", "Monthly median gross rent", "Rent-burdened renter households", 
+    TRUE, left = 78, x_options = c(rent_axis, list(range = c(200, 3640))), y_options = list(range = c(0, 1), tickformat = ".0%"), 
+    shapes = list(corner(200, a$rent_bounds[1L], a$burden_bounds[2L], 1, contrast_colors[1L]), corner(a$rent_bounds[2L], 
+        3640, 0, a$burden_bounds[1L], contrast_colors[2L])))
+
+burden_scatter
+})
 ```
 
 :::
@@ -127,7 +829,29 @@ housing_charts$burden_scatter
 ::: {.nyc-viz}
 
 ```{r a-burden-map}
-housing_charts$burden_map
+local({
+d <- nyc
+a <- housing
+
+b <- a$burden
+
+contrast_colors <- setNames(c("#A54D39", "#216F70", "#9BABAE"), a$sides)
+
+map_colors <- contrast_colors
+
+map_colors[a$sides[3L]] <- "#BDCDC7"
+
+burden_tip <- paste0(b$label, "<br>", b$NTA, "<br>", b$contrast, "<br>Monthly rent: ", show_rent(b$rent), " · rank ", 
+    sprintf("%.1f", b$rent_rank), "<br>Rent burden: ", show_pct(b$burden_rate), " · rank ", sprintf("%.1f", b$burden_rank), 
+    "<br>Burden minus rent: ", sprintf("%+.1f", b$rank_gap), " percentile points")
+
+burden_map <- geo_map(d, "a-burden-map", setNames(b$contrast, b$GEOID), "Rent and burden", setNames(burden_tip, 
+    b$GEOID), groups = map_colors)
+
+burden_map <- housing_borough_labels(burden_map)
+
+burden_map
+})
 ```
 
 :::
@@ -140,7 +864,45 @@ Row
 ::: {.nyc-viz}
 
 ```{r a-case-composition}
-housing_charts$case_composition
+local({
+d <- nyc
+a <- housing
+
+cases <- a$case_bands
+
+band_fields <- c("severe", "moderate", "under_30")
+
+bands <- c("50% or more", "30% to under 50%", "Below 30%")
+
+colors <- c("#9D4F3B", "#D79473", "#BBD9D1")
+
+composition <- plotly::plot_ly()
+
+for (j in seq_along(bands)) {
+    number <- cases[[band_fields[j]]]
+    share <- number/cases$computable
+    composition <- plotly::add_bars(composition, x = share, y = cases$name, orientation = "h", name = bands[j], 
+        marker = list(color = colors[j]), text = show_pct(share), textposition = "inside", textangle = 0, insidetextfont = list(color = if (j == 
+            1L) "#FFFFFF" else "#173743", size = 12), customdata = paste0(show_n(number), " of ", show_n(cases$computable), 
+            " households", "<br>Median rent: ", show_rent(a$cases$rent), "<br>Total at 30%+: ", show_pct(a$cases$burden_rate)), 
+        hovertemplate = "%{y}<br>%{fullData.name} of income<br>%{x:.1%} · %{customdata}<extra></extra>")
+}
+
+totals <- lapply(seq_len(nrow(cases)), function(k) list(x = a$cases$burden_rate[k], y = cases$name[k], ax = 0, 
+    ay = -31, text = paste(show_pct(a$cases$burden_rate[k]), "burdened"), xanchor = "center", showarrow = TRUE, 
+    arrowhead = 0, arrowwidth = 1, arrowcolor = navy, font = list(size = 11, color = navy)))
+
+composition <- finish(composition, "a-case-composition", "Share of renter households", "", TRUE, left = 143, x_options = list(tickformat = ".0%", 
+    range = c(0, 1)), y_options = list(categoryorder = "array", categoryarray = rev(cases$name), tickmode = "array", 
+    tickvals = cases$name, ticktext = paste0(cases$name, "<br>", show_rent(a$cases$rent), " / month")), barmode = "stack", 
+    bargap = 0.62, uniformtext = list(minsize = 10, mode = "hide"), annotations = totals)
+
+composition <- plotly::layout(composition, legend = list(traceorder = "normal", itemclick = FALSE, itemdoubleclick = FALSE))
+
+composition$height <- 255
+
+composition
+})
 ```
 
 :::
@@ -158,7 +920,26 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-2-1}
-charts[[2]][[1]]
+local({
+d <- nyc
+
+mix <- d$time[borough != "All NYC", .(calls = sum(N)), by = .(borough, type)]
+
+mix[, `:=`(share, calls/sum(calls)), by = borough]
+
+stack <- plotly::plot_ly()
+
+for (label in noise_types) {
+    sub <- mix[type == label][match(borough_order, borough)]
+    stack <- plotly::add_bars(stack, x = sub$borough, y = sub$share, name = label, marker = list(color = noise_colors[[label]]), 
+        customdata = show_n(sub$calls), hovertemplate = "%{x}<br>%{y:.1%}<br>%{customdata} requests<extra>%{fullData.name}</extra>")
+}
+
+stack <- finish(stack, "b-noise-mix", "", "Share of 311 noise requests", TRUE, bottom = 80, y_options = list(tickformat = ".0%"), 
+    barmode = "stack")
+
+stack
+})
 ```
 
 :::
@@ -173,7 +954,37 @@ charts[[2]][[1]]
 ::: {.nyc-viz}
 
 ```{r chart-2-2}
-charts[[2]][[2]]
+local({
+profiles <- b_profiles
+
+size_reference <- 2 * max(profiles$annual_rate)/44^2
+
+rates <- plotly::plot_ly()
+
+for (label in noise_types) {
+    sub <- profiles[type == label]
+    detail <- paste0(sub$borough, " · ", sub$type, "<br>Night/day hourly ratio: ", sprintf("%.2f×", sub$night_multiplier), 
+        "<br>Weekend/weekday daily ratio: ", sprintf("%.2f×", sub$weekend_multiplier), "<br>Annual reports / 1,000: ", 
+        sprintf("%.1f", sub$annual_rate), "<br>Monthly CV: ", sprintf("%.3f", sub$monthly_cv), "<br>", show_n(sub$calls), 
+        " reports · ", show_n(sub$residents), " ACS residents")
+    rates <- plotly::add_markers(rates, x = sub$night_multiplier, y = sub$weekend_multiplier, name = label, customdata = paste(sub$borough, 
+        sub$type, sep = "|"), text = detail, marker = list(size = sub$annual_rate, sizemode = "area", sizeref = size_reference, 
+        color = noise_colors[[label]], opacity = 0.78, line = list(color = "#FFFFFF", width = 1.2)), selected = list(marker = list(opacity = 1)), 
+        unselected = list(marker = list(opacity = 0.12)), hovertemplate = "%{text}<extra></extra>")
+}
+
+reference_lines <- list(list(type = "line", x0 = 1, x1 = 1, y0 = 0, y1 = 1, yref = "paper", line = list(color = "#A6B9BE", 
+    width = 1.2, dash = "dot")), list(type = "line", y0 = 1, y1 = 1, x0 = 0, x1 = 1, xref = "paper", line = list(color = "#A6B9BE", 
+    width = 1.2, dash = "dot")))
+
+rates <- finish(rates, "b-noise-bubble", "Night / day hourly ratio (×)", "Weekend / weekday daily ratio (×)", 
+    TRUE, left = 74, bottom = 65, x_options = list(range = c(0, 4.9), dtick = 1), y_options = list(range = c(0.45, 
+        3.2), dtick = 0.5), shapes = reference_lines, annotations = noise_bubble_labels(profiles), dragmode = "select")
+
+rates <- plotly::config(rates, modeBarButtonsToRemove = list("lasso2d"))
+
+rates
+})
 ```
 
 :::
@@ -191,7 +1002,38 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-2-7}
-charts[[2]][[7]]
+local({
+tracts <- b_tracts
+
+hotspot <- tracts[GEOID == "36005042000"]
+
+tract_box <- plotly::plot_ly()
+
+for (borough_name in borough_order) {
+    area <- tracts[borough == borough_name]
+    color <- boro_colors[[borough_name]]
+    tract_box <- plotly::add_boxplot(tract_box, x = area$borough, y = area$night_rate, name = borough_name, text = area$label, 
+        customdata = area$GEOID, boxpoints = "outliers", marker = list(color = color, size = 4, opacity = 0.65), 
+        line = list(color = color, width = 1.5), fillcolor = grDevices::adjustcolor(color, alpha.f = 0.19))
+}
+
+tract_box <- plotly::add_markers(tract_box, x = hotspot$borough, y = hotspot$night_rate, customdata = hotspot$GEOID, 
+    text = paste0(hotspot$label, "<br>", show_n(hotspot$night_count), " night reports<br>", show_n(hotspot$population), 
+        " ACS residents<br>", sprintf("%.1f%%", 100 * hotspot$borough_share), " of eligible borough night reports"), 
+    name = "Selected tract", showlegend = FALSE, marker = list(symbol = "diamond-open", size = 14, color = "#E69A31", 
+        line = list(width = 2.5)), hovertemplate = "%{text}<br>%{y:.1f} reports / 1,000<extra></extra>", visible = FALSE)
+
+short_borough <- c("Bronx", "Brooklyn", "Manhattan", "Queens", "Staten Is.")
+
+tract_n <- tracts[, .N, by = borough][match(borough_order, borough), N]
+
+tract_box <- finish(tract_box, "b-noise-tract-box", "", "Late-night requests per 1,000", bottom = 70, x_options = list(categoryorder = "array", 
+    categoryarray = borough_order, tickmode = "array", tickvals = borough_order, ticktext = paste0(short_borough, 
+        "<br>n = ", tract_n), tickangle = 0), y_options = list(type = "log", tickvals = c(1, 5, 10, 50, 100, 500, 
+    1000, 5000), ticktext = c("1", "5", "10", "50", "100", "500", "1,000", "5,000")))
+
+tract_box
+})
 ```
 
 :::
@@ -206,7 +1048,40 @@ charts[[2]][[7]]
 ::: {.nyc-viz}
 
 ```{r chart-2-8}
-charts[[2]][[8]]
+local({
+d <- nyc
+
+tracts <- b_tracts
+
+map_labels <- paste0(tracts$label, "<br>", tracts$NTA, "<br>", sprintf("%.1f", tracts$night_rate), " late-night reports per 1,000 residents", 
+    "<br>", show_n(tracts$night_count), " late-night reports in 2024", "<br>", show_n(tracts$population), " ACS residents", 
+    "<br>", sprintf("%.2f%%", 100 * tracts$borough_share), " of eligible borough night reports")
+
+noise_map <- geo_map(d, "b-noise-map", setNames(tracts$night_rate, tracts$GEOID), "Late-night reports / 1,000", 
+    setNames(map_labels, tracts$GEOID), bins = c(0, 10, 25, 50, 100, Inf), bin_colors = c("#12354A", "#146B9B", 
+        "#139FC5", "#2BD6CE", "#B6FA62"), missing_color = "#27303C", border_color = "#101923", highlight_color = "#FFFFFF", 
+    linked = list(plot = "b-noise-tract-box"))
+
+hotspot <- tracts[GEOID == "36005042000"]
+
+hotspot_geometry <- sf::st_transform(d$shapes[d$shapes$geoid == hotspot$GEOID, ], 2263)
+
+hotspot_point <- sf::st_coordinates(sf::st_transform(suppressWarnings(sf::st_point_on_surface(hotspot_geometry)), 
+    4326))
+
+noise_map <- leaflet::addCircleMarkers(noise_map, lng = hotspot_point[1, 1], lat = hotspot_point[1, 2], radius = 8, 
+    color = "#FFFFFF", weight = 2, fill = FALSE, label = htmltools::HTML(paste0("Audited tract 042000<br>", show_n(hotspot$night_count), 
+        " night reports<br>", sprintf("%.1f%%", 100 * hotspot$night_count/sum(tracts[borough == "Bronx", night_count])), 
+        " of eligible Bronx night reports")))
+
+noise_map <- leaflet::addLabelOnlyMarkers(noise_map, lng = c(-73.882, -73.954, -73.97, -73.805, -74.155), lat = c(40.862, 
+    40.647, 40.783, 40.744, 40.58), label = borough_order, labelOptions = leaflet::labelOptions(noHide = TRUE, 
+    direction = "center", textOnly = TRUE, className = "b-borough-map-label"))
+
+noise_map <- htmlwidgets::onRender(noise_map, "function(el, x) {\n    this.eachLayer(layer => {\n      if (layer instanceof L.CircleMarker && layer.options.radius === 8) {\n        layer.on('click', () => document.dispatchEvent(new CustomEvent('nyc-tract-select',\n          {detail: {id: '36005042000', map: el.id, plot: 'b-noise-tract-box'}})));\n      }\n    });\n  }")
+
+noise_map
+})
 ```
 
 :::
@@ -223,7 +1098,18 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-2-3}
-charts[[2]][[3]]
+local({
+initial <- b_weekly
+
+clock <- plotly::plot_ly(type = "heatmap", x = 0:23, y = 1:7, z = matrix(initial$rate, nrow = 7L, byrow = TRUE), 
+    colorscale = "YlGnBu", reversescale = TRUE, xgap = 1, ygap = 2, colorbar = list(title = list(text = "Reports/day", 
+        side = "top"), thickness = 10), hovertemplate = "%{x}:00<br>%{z:.1f} per day of this weekday<extra></extra>")
+
+clock <- finish(clock, "b-noise-clock", "Local hour", "Day of week", x_options = list(tickmode = "linear", dtick = 3, 
+    fixedrange = TRUE), y_options = list(tickvals = 1:7, ticktext = weekdays_short, range = c(7.5, 0.5), fixedrange = TRUE))
+
+clock
+})
 ```
 
 :::
@@ -237,7 +1123,33 @@ charts[[2]][[3]]
 ::: {.nyc-viz}
 
 ```{r chart-2-4}
-charts[[2]][[4]]
+local({
+initial <- b_weekly
+
+weights <- b_weekday_counts
+
+hour <- plotly::plot_ly()
+
+for (period in c("Weekdays", "Weekend", "Selected day")) {
+    day_idx <- if (period == "Weekend") 
+        6:7
+    else 1:5
+    ag <- initial[weekday %in% day_idx, .(rate = sum(calls)/sum(weights[day_idx])), by = hour][order(hour)]
+    hour <- plotly::add_trace(hour, type = "scatter", mode = "lines", x = ag$hour, y = ag$rate, name = period, 
+        line = list(color = c(Weekdays = navy, Weekend = teal, `Selected day` = clay)[[period]], width = 2.5), 
+        visible = period != "Selected day", hovertemplate = "%{x}:00<br>%{y:.1f} requests<extra>%{fullData.name}</extra>")
+}
+
+night_bands <- lapply(list(c(-0.5, 5.5), c(21.5, 23.5)), function(bounds) {
+    list(type = "rect", x0 = bounds[1], x1 = bounds[2], y0 = 0, y1 = 1, yref = "paper", fillcolor = "#E8F3EF", 
+        layer = "below", line = list(width = 0))
+})
+
+hour <- finish(hour, "b-noise-hour", "Local hour", "Requests per calendar day", TRUE, bottom = 80, x_options = list(dtick = 3, 
+    range = c(-0.5, 23.5)), y_options = list(rangemode = "tozero"), shapes = night_bands)
+
+hour
+})
 ```
 
 :::
@@ -254,7 +1166,65 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-2-5}
-charts[[2]][[5]]
+local({
+monthly_summary <- b3
+
+audit <- b_audit
+
+annual <- monthly_summary$by_type
+
+overall <- monthly_summary$overall
+
+pair <- monthly_summary$pair
+
+gain <- monthly_summary$gain
+
+monthly <- plotly::plot_ly()
+
+monthly <- plotly::add_lines(monthly, x = overall$month, y = overall$rate, name = "All requests", line = list(color = navy, 
+    width = 3.2), hovertemplate = "%{y:,.0f} per day<extra>All requests</extra>")
+
+for (label in noise_types) {
+    ag <- annual[type == label][order(month)]
+    monthly <- plotly::add_trace(monthly, type = "scatter", mode = "lines+markers", x = ag$month, y = ag$rate, 
+        name = label, customdata = ag$month, line = list(color = noise_colors[[label]], width = 2.4), marker = list(size = 5, 
+            color = noise_colors[[label]]), text = if (label == "Residential") 
+            paste0("Excl. 042000: ", sprintf("%.1f", audit$excluded_residential$rate), " residential reports/day")
+        else rep("", 12), hovertemplate = "%{y:.1f} per day<br>%{text}<extra>%{fullData.name}</extra>")
+}
+
+excluded <- audit$excluded_curve
+
+monthly <- plotly::add_trace(monthly, type = "scatter", mode = "lines", x = excluded$month, y = excluded$rate, 
+    name = "Excl. 042000", line = list(color = "#6D737B", width = 2.8, dash = "dash"), hovertemplate = "%{y:,.0f} per day<extra>Excl. tract 042000</extra>")
+
+monthly <- plotly::add_markers(monthly, x = pair$month, y = pair$rate, name = "Aug–Sep", marker = list(color = navy, 
+    size = 9, line = list(color = paper, width = 1.5)), showlegend = FALSE, hoverinfo = "skip")
+
+ticks <- list(type = "linear", tickmode = "array", tickvals = 1:12, ticktext = month.abb, range = c(0.7, 12.3))
+
+band <- list(type = "rect", x0 = 7.65, x1 = 9.35, y0 = 0, y1 = 1, yref = "paper", fillcolor = "#E8F3EF", layer = "below", 
+    line = list(width = 0))
+
+volume_label <- list(x = 9, y = pair[month == 9, rate], text = paste0("Sep · +", show_n(gain), "/day"), showarrow = TRUE, 
+    arrowcolor = navy, ax = 42, ay = -24, font = list(color = navy, size = 12))
+
+excluded_labels <- lapply(c(6L, 9L), function(month_value) {
+    row <- excluded[month == month_value]
+    list(x = month_value, y = row$rate, text = paste0("Excl. ", month.abb[month_value], ": ", formatC(row$rate, 
+        format = "f", digits = 1, big.mark = ","), "/day"), showarrow = TRUE, arrowcolor = "#6D737B", ax = c(-24, 
+        30)[match(month_value, c(6L, 9L))], ay = c(-30, 27)[match(month_value, c(6L, 9L))], font = list(color = "#6D737B", 
+        size = 11), bgcolor = paper, borderpad = 2)
+})
+
+volume_range <- c(0, max(overall$rate) * 1.17)
+
+monthly <- finish(monthly, "b-noise-month", "Month in 2024", "Requests per calendar day", TRUE, bottom = 79, x_options = ticks, 
+    y_options = list(range = volume_range, separatethousands = TRUE), shapes = list(band), annotations = c(list(volume_label), 
+        excluded_labels))
+
+monthly
+})
 ```
 
 :::
@@ -268,10 +1238,166 @@ charts[[2]][[5]]
 ::: {.nyc-viz}
 
 ```{r chart-2-6}
-charts[[2]][[6]]
+local({
+monthly_summary <- b3
+
+audit <- b_audit
+
+annual <- monthly_summary$by_type
+
+overall <- monthly_summary$overall
+
+pair <- monthly_summary$pair
+
+night <- plotly::plot_ly()
+
+night <- plotly::add_lines(night, x = overall$month, y = overall$night_share, name = "All requests", line = list(color = navy, 
+    width = 3.2), text = paste0("Excl. 042000: ", show_pct(audit$excluded_curve$night_share), " · ", show_n(audit$excluded_curve$night_per_day), 
+    " night reports/day"), hovertemplate = "%{y:.1%} at 22:00–05:59<br>%{text}<extra>All requests</extra>")
+
+for (label in noise_types) {
+    ag <- annual[type == label][order(month)]
+    night <- plotly::add_trace(night, type = "scatter", mode = "lines+markers", x = ag$month, y = ag$night/ag$calls, 
+        name = label, customdata = ag$month, line = list(color = noise_colors[[label]], width = 2.4), marker = list(size = 5, 
+            color = noise_colors[[label]]), hovertemplate = "%{y:.1%} at 22:00–05:59<extra>%{fullData.name}</extra>")
+}
+
+night <- plotly::add_markers(night, x = pair$month, y = pair$night_share, name = "Aug–Sep", marker = list(color = navy, 
+    size = 9, line = list(color = paper, width = 1.5)), showlegend = FALSE, hoverinfo = "skip")
+
+ticks <- list(type = "linear", tickmode = "array", tickvals = 1:12, ticktext = month.abb, range = c(0.7, 12.3))
+
+band <- list(type = "rect", x0 = 7.65, x1 = 9.35, y0 = 0, y1 = 1, yref = "paper", fillcolor = "#E8F3EF", layer = "below", 
+    line = list(width = 0))
+
+night_labels <- lapply(seq_len(nrow(pair)), function(i) {
+    list(x = pair$month[i], y = pair$night_share[i], text = paste0(show_pct(pair$night_share[i]), "<br>", show_n(pair$night_per_day[i]), 
+        " per night"), showarrow = TRUE, arrowcolor = navy, ax = c(-23, 22)[i], ay = c(-33, 33)[i], font = list(color = navy, 
+        size = 12), bgcolor = paper, borderpad = 3)
+})
+
+night <- finish(night, "b-noise-night", "Month in 2024", "Late-night share of requests", TRUE, bottom = 82, x_options = ticks, 
+    y_options = list(tickformat = ".0%", range = c(0, 1)), shapes = list(band), annotations = night_labels)
+
+night
+})
 ```
 
 :::
+
+Row
+------------------------------------------
+
+### B3 · August to September across boroughs
+
+<p class="nyc-subtitle">Night: 22:00–05:59 · August: 31 days / September: 30 days · All noise categories</p>
+
+<div class="nyc-controls">
+  <label for="b-dumbbell-sample">Comparison sample</label>
+  <select id="b-dumbbell-sample">
+    <option value="full" selected>Include tract 042000</option>
+    <option value="excluded">Exclude tract 042000</option>
+  </select>
+  <span>This comparison only</span>
+</div>
+
+::: {.nyc-viz}
+
+```{r b3-borough-dumbbell}
+# This comparison uses all noise categories and the same borough assignment as B3.
+# Counts with no tract match stay included when their borough is known.
+b_borough_comparison <- local({
+  records <- fread("data/noise-tract-month-type.csv", colClasses = c(GEOID = "character"))
+  records <- records[month %in% c(8L, 9L) & borough %in% borough_order]
+  month_days <- c(`8` = 31L, `9` = 30L)
+  months <- c("August", "September")
+  month_colors <- c("#284B75", "#B35F49")
+  make_state <- function(exclude) {
+    kept <- records[!exclude | is.na(GEOID) | GEOID != "36005042000"]
+    sums <- kept[, .(calls = sum(calls), night = sum(night)), by = .(borough, month)]
+    sums <- sums[CJ(borough = borough_order, month = c(8L, 9L)), on = .(borough, month)]
+    stopifnot(nrow(sums) == 10L, !anyNA(sums$calls), all(sums$calls > 0))
+    sums[, `:=`(share = night / calls, daily = night / month_days[as.character(month)])]
+    sums[, y := length(borough_order) + 1L - match(borough, borough_order)]
+    aug <- sums[month == 8L][match(borough_order, borough)]
+    sep <- sums[month == 9L][match(borough_order, borough)]
+    traces <- list()
+    for (metric in c("share", "daily")) {
+      axis <- if (metric == "share") "x" else "x2"
+      traces[[length(traces) + 1L]] <- list(
+        type = "scatter", mode = "lines", xaxis = axis, yaxis = "y",
+        x = as.vector(rbind(aug[[metric]], sep[[metric]], NA_real_)),
+        y = as.vector(rbind(aug$y, sep$y, NA_real_)),
+        line = list(color = "#AFBEBE", width = 3),
+        showlegend = FALSE, hoverinfo = "skip", name = "August to September")
+      for (i in 1:2) {
+        row <- if (i == 1L) aug else sep
+        detail <- paste0(row$borough, " · ", months[i], " 2024<br>",
+          show_n(row$night), " night reports / ", show_n(row$calls), " all-hour noise reports<br>",
+          sprintf("Night share: %.2f%%<br>Night reports/day: %.2f", 100 * row$share, row$daily),
+          "<br>", month_days[as.character(row$month)], " calendar days",
+          "<br>", if (exclude) "Excluding Bronx tract 042000" else "Including Bronx tract 042000")
+        traces[[length(traces) + 1L]] <- list(
+          type = "scatter", mode = "markers", xaxis = axis, yaxis = "y",
+          x = row[[metric]], y = row$y, name = months[i], legendgroup = months[i],
+          showlegend = metric == "share", text = detail,
+          marker = list(color = month_colors[i], size = 11,
+            symbol = if (i == 1L) "circle-open" else "circle", line = list(width = 2)),
+          hovertemplate = "%{text}<extra></extra>")
+      }
+    }
+    change_pp <- 100 * (sep$share - aug$share)
+    change_daily <- sep$daily - aug$daily
+    annotations <- list(
+      list(x = 0, y = 1.12, xref = "paper", yref = "paper", xanchor = "left",
+           text = "<b>Night-time share</b>", showarrow = FALSE, font = list(size = 13, color = navy)),
+      list(x = 0.57, y = 1.12, xref = "paper", yref = "paper", xanchor = "left",
+           text = "<b>Night reports per day</b>", showarrow = FALSE, font = list(size = 13, color = navy)),
+      list(x = 0.46, y = 1.12, xref = "paper", yref = "paper", xanchor = "right",
+           text = "Sep − Aug", showarrow = FALSE, font = list(size = 11, color = muted)),
+      list(x = 1, y = 1.12, xref = "paper", yref = "paper", xanchor = "right",
+           text = "Sep − Aug", showarrow = FALSE, font = list(size = 11, color = muted)))
+    for (i in seq_along(borough_order)) {
+      annotations <- c(annotations, list(
+        list(x = 0.46, y = aug$y[i], xref = "paper", yref = "y", xanchor = "right",
+             text = sprintf("%+.1f pp", change_pp[i]), showarrow = FALSE, font = list(size = 12, color = navy)),
+        list(x = 1, y = aug$y[i], xref = "paper", yref = "y", xanchor = "right",
+             text = sprintf("%+.1f/day", change_daily[i]), showarrow = FALSE, font = list(size = 12, color = navy))))
+    }
+    list(traces = traces, annotations = annotations, rows = sums,
+      status = sprintf("Bronx: night share %+.1f pp; night reports %+.1f/day", change_pp[1], change_daily[1]))
+  }
+  list(full = make_state(FALSE), excluded = make_state(TRUE))
+})
+
+# One linked two-panel figure. Axis ranges remain identical across scenarios.
+local({
+  state <- b_borough_comparison$full
+  fig <- plotly::plot_ly()
+  for (trace in state$traces) fig <- do.call(plotly::add_trace, c(list(p = fig), trace))
+  fig <- plotly::layout(fig,
+    xaxis = list(domain = c(0, 0.35), range = c(0.39, 0.54), tickformat = ".0%", dtick = 0.05,
+      title = "Share of monthly noise reports", gridcolor = line, zeroline = FALSE, fixedrange = TRUE),
+    xaxis2 = list(domain = c(0.57, 0.9), range = c(0, 460), dtick = 100,
+      title = "Night reports per calendar day", gridcolor = line, zeroline = FALSE, fixedrange = TRUE),
+    yaxis = list(range = c(0.45, 5.6), tickvals = 5:1, ticktext = borough_order,
+      showgrid = FALSE, zeroline = FALSE, fixedrange = TRUE, automargin = TRUE),
+    font = list(family = "Arial, sans-serif", size = 12, color = navy),
+    paper_bgcolor = paper, plot_bgcolor = paper, hoverlabel = list(align = "left"),
+    margin = list(l = 110, r = 25, t = 72, b = 65), autosize = TRUE,
+    showlegend = TRUE, legend = list(orientation = "h", x = 0.39, y = 1.29,
+      xanchor = "center", yanchor = "bottom", font = list(size = 11), itemclick = FALSE, itemdoubleclick = FALSE),
+    annotations = state$annotations)
+  fig$elementId <- "b-noise-borough-change"
+  fig$height <- 344
+  plotly::config(fig, displaylogo = FALSE, responsive = TRUE,
+    modeBarButtonsToRemove = c("lasso2d", "select2d"))
+})
+```
+
+:::
+
+<div class="nyc-controls"><output id="b-dumbbell-status" aria-live="polite">`r b_borough_comparison$full$status`</output></div>
 
 <p class="b-source">NYC 311 · 2024 | Population: ACS 2020–2024 | Reports describe complaints, not measured noise.</p>
 
@@ -286,7 +1412,16 @@ Row
 ::: {.nyc-viz .c-wide-map}
 
 ```{r chart-3-1}
-charts[[3]][[1]]
+local({
+d <- nyc
+
+t <- copy(d$tr[is.finite(nypd_rate) & is.finite(station_m)])
+
+nypd <- geo_map(d, "c-report-map", setNames(t$nypd_rate, t$GEOID), "Reports / 1,000", setNames(sprintf("%s | %.1f per 1,000 (%s reports)", 
+    t$label, t$nypd_rate, show_n(t$nypd_count)), t$GEOID), c(0, 25, 50, 100, 200, Inf))
+
+nypd
+})
 ```
 
 :::
@@ -299,7 +1434,30 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-3-2}
-charts[[3]][[2]]
+local({
+d <- nyc
+
+law <- copy(d$law)
+
+law[, `:=`(share, N/sum(N)), by = borough]
+
+severity <- plotly::plot_ly()
+
+classes <- c(Felony = clay, Misdemeanor = navy, Violation = teal, `Other/unknown` = "#A6B1B5")
+
+for (category in names(classes)) {
+    sub <- law[law == category][match(borough_order, borough)]
+    if (!length(na.omit(sub$share))) 
+        next
+    severity <- plotly::add_bars(severity, x = sub$borough, y = sub$share, name = category, marker = list(color = classes[[category]]), 
+        customdata = show_n(sub$N), hovertemplate = "%{x}<br>%{y:.1%} | %{customdata} reports<extra>%{fullData.name}</extra>")
+}
+
+severity <- finish(severity, "c-report-mix", "", "Share of matched NYPD reports", TRUE, bottom = 78, barmode = "stack", 
+    y_options = list(tickformat = ".0%"))
+
+severity
+})
 ```
 
 :::
@@ -309,7 +1467,27 @@ charts[[3]][[2]]
 ::: {.nyc-viz}
 
 ```{r chart-3-3}
-charts[[3]][[3]]
+local({
+d <- nyc
+
+t <- copy(d$tr[is.finite(nypd_rate) & is.finite(station_m)])
+
+rate_boxes <- plotly::plot_ly()
+
+rate_ticks <- c(0, 10, 25, 50, 100, 200, 500, 1000, 3000)
+
+for (b in borough_order) {
+    cell <- t[borough == b]
+    rate_boxes <- plotly::add_trace(rate_boxes, type = "box", x = rep(b, nrow(cell)), y = log1p(cell$nypd_rate), 
+        name = b, showlegend = FALSE, marker = list(color = boro_colors[[b]], size = 4), line = list(color = boro_colors[[b]]), 
+        fillcolor = boro_colors[[b]], boxpoints = "outliers", quartilemethod = "linear")
+}
+
+rate_boxes <- finish(rate_boxes, "c-report-box", "", "Reports / 1,000 (log scale)", bottom = 88, x_options = list(categoryorder = "array", 
+    categoryarray = borough_order, tickangle = -35), y_options = list(tickvals = log1p(rate_ticks), ticktext = rate_ticks))
+
+rate_boxes
+})
 ```
 
 :::
@@ -322,7 +1500,17 @@ Row
 ::: {.nyc-viz .c-wide-map}
 
 ```{r chart-3-4}
-charts[[3]][[4]]
+local({
+d <- nyc
+
+rail_tracts <- d$tr[is.finite(station_m)]
+
+rail <- geo_map(d, "c-station-map", setNames(rail_tracts$station_m, rail_tracts$GEOID), "Distance (m)", setNames(paste0(rail_tracts$label, 
+    " | ", show_n(rail_tracts$station_m), " m<br>", rail_tracts$station_name), rail_tracts$GEOID), c(0, 400, 800, 
+    1200, 2000, Inf), stations = TRUE)
+
+rail
+})
 ```
 
 :::
@@ -335,7 +1523,36 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-3-5}
-charts[[3]][[5]]
+local({
+d <- nyc
+
+t <- copy(d$tr[is.finite(nypd_rate) & is.finite(station_m)])
+
+rail_tracts <- d$tr[is.finite(station_m)]
+
+rate_boxes <- plotly::plot_ly()
+
+for (b in borough_order) {
+    cell <- t[borough == b]
+    rate_boxes <- plotly::add_trace(rate_boxes, type = "box", x = rep(b, nrow(cell)), y = log1p(cell$nypd_rate), 
+        name = b, showlegend = FALSE, marker = list(color = boro_colors[[b]], size = 4), line = list(color = boro_colors[[b]]), 
+        fillcolor = boro_colors[[b]], boxpoints = "outliers", quartilemethod = "linear")
+}
+
+cdf <- plotly::plot_ly()
+
+for (b in borough_order) {
+    x <- sort(rail_tracts[borough == b, station_m])/1000
+    cdf <- plotly::add_lines(cdf, x = c(0, x), y = (0:length(x))/length(x), name = b, line = list(color = boro_colors[[b]], 
+        width = 2.1, shape = "hv"), hovertemplate = "%{x:.2f} km | %{y:.1%}<extra>%{fullData.name}</extra>")
+}
+
+cdf <- finish(cdf, "c-station-cdf", "Distance to nearest complex (km)", "Cumulative share of tracts", TRUE, bottom = 79, 
+    y_options = list(tickformat = ".0%", range = c(0, 1)), shapes = list(list(type = "line", x0 = 0.8, x1 = 0.8, 
+        y0 = 0, y1 = 1, yref = "paper", line = list(color = "#9DAFB2", dash = "dash"))))
+
+cdf
+})
 ```
 
 :::
@@ -345,7 +1562,34 @@ charts[[3]][[5]]
 ::: {.nyc-viz}
 
 ```{r chart-3-6}
-charts[[3]][[6]]
+local({
+d <- nyc
+
+rail_tracts <- d$tr[is.finite(station_m)]
+
+far <- copy(rail_tracts[is.finite(population) & population >= 500])
+
+setorder(far, -station_m, GEOID)
+
+far <- head(far, 10L)
+
+boro_short <- c(Bronx = "BX", Brooklyn = "BK", Manhattan = "MN", Queens = "QN", `Staten Island` = "SI")
+
+far[, `:=`(chart_label, paste0(boro_short[borough], " ", tract))]
+
+far <- far[order(station_m)]
+
+far_rank <- plotly::plot_ly()
+
+far_rank <- plotly::add_markers(far_rank, x = far$station_m/1000, y = far$chart_label, text = paste0(far$label, 
+    "<br>", sprintf("%.2f km to %s", far$station_m/1000, far$station_name)), marker = list(color = unname(boro_colors[far$borough]), 
+    size = 10), hovertemplate = "%{text}<extra></extra>")
+
+far_rank <- finish(far_rank, "c-far-tracts", "Nearest station distance (km)", "", left = 105, bottom = 60, y_options = list(categoryorder = "array", 
+    categoryarray = far$chart_label, showgrid = FALSE))
+
+far_rank
+})
 ```
 
 :::
@@ -360,7 +1604,23 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-3-7}
-charts[[3]][[7]]
+local({
+d <- nyc
+
+t <- copy(d$tr[is.finite(nypd_rate) & is.finite(station_m)])
+
+rate_ticks <- c(0, 10, 25, 50, 100, 200, 500, 1000, 3000)
+
+t[, `:=`(distance_km = station_m/1000, report_log = log1p(nypd_rate))]
+
+association <- points_by(t, "distance_km", "report_log", "borough", boro_colors, paste0(t$label, "<br>", show_n(t$station_m), 
+    " m<br>", sprintf("%.1f reports / 1,000", t$nypd_rate)))
+
+association <- finish(association, "c-rail-report", "Distance to nearest complex (km)", "Reports / 1,000 (log scale)", 
+    TRUE, bottom = 80, y_options = list(tickvals = log1p(rate_ticks), ticktext = rate_ticks))
+
+association
+})
 ```
 
 :::
@@ -370,7 +1630,55 @@ charts[[3]][[7]]
 ::: {.nyc-viz}
 
 ```{r chart-3-8}
-charts[[3]][[8]]
+local({
+d <- nyc
+
+t <- copy(d$tr[is.finite(nypd_rate) & is.finite(station_m)])
+
+rail_tracts <- d$tr[is.finite(station_m)]
+
+rate_boxes <- plotly::plot_ly()
+
+for (b in borough_order) {
+    cell <- t[borough == b]
+    rate_boxes <- plotly::add_trace(rate_boxes, type = "box", x = rep(b, nrow(cell)), y = log1p(cell$nypd_rate), 
+        name = b, showlegend = FALSE, marker = list(color = boro_colors[[b]], size = 4), line = list(color = boro_colors[[b]]), 
+        fillcolor = boro_colors[[b]], boxpoints = "outliers", quartilemethod = "linear")
+}
+
+cdf <- plotly::plot_ly()
+
+for (b in borough_order) {
+    x <- sort(rail_tracts[borough == b, station_m])/1000
+    cdf <- plotly::add_lines(cdf, x = c(0, x), y = (0:length(x))/length(x), name = b, line = list(color = boro_colors[[b]], 
+        width = 2.1, shape = "hv"), hovertemplate = "%{x:.2f} km | %{y:.1%}<extra>%{fullData.name}</extra>")
+}
+
+t[, `:=`(distance_km = station_m/1000, report_log = log1p(nypd_rate))]
+
+ranges <- c("0-399 m", "400-799 m", "800-1,599 m", "1,600 m+")
+
+t[, `:=`(distance_band, cut(station_m, c(0, 400, 800, 1600, Inf), labels = ranges, right = FALSE))]
+
+binned <- t[, .(mid = median(nypd_rate), q1 = as.numeric(quantile(nypd_rate, 0.25)), q3 = as.numeric(quantile(nypd_rate, 
+    0.75)), n = .N), by = .(borough, distance_band)][n >= 5L]
+
+groups <- plotly::plot_ly()
+
+for (b in borough_order) {
+    cell <- binned[borough == b][order(distance_band)]
+    groups <- plotly::add_markers(groups, x = cell$distance_band, y = cell$mid, name = b, marker = list(color = boro_colors[[b]], 
+        size = 9), error_y = list(type = "data", symmetric = FALSE, array = cell$q3 - cell$mid, arrayminus = cell$mid - 
+        cell$q1, color = boro_colors[[b]], thickness = 1), customdata = cbind(cell$n, round(cell$q1, 1), round(cell$q3, 
+        1)), hovertemplate = paste0("%{x}<br>Median %{y:.1f} per 1,000", "<br>Middle 50%: %{customdata[1]:.1f}-%{customdata[2]:.1f}", 
+        "<br>%{customdata[0]} tracts<extra>%{fullData.name}</extra>"))
+}
+
+groups <- finish(groups, "c-rail-bands", "Distance band", "Median reports per 1,000", TRUE, bottom = 79, x_options = list(categoryorder = "array", 
+    categoryarray = ranges), y_options = list(rangemode = "tozero"))
+
+groups
+})
 ```
 
 :::
@@ -388,7 +1696,33 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-4-1}
-charts[[4]][[1]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(night_log, log1p(night_rate))]
+
+text <- paste0(p$label, "<br>", show_rent(p$rent), " gross rent<br>", sprintf("%.1f late-night requests per 1,000", 
+    p$night_rate))
+
+quad <- points_by(p, "rent", "night_log", "quad", quad_colors, text)
+
+grid_ticks <- c(0, 5, 10, 25, 50, 100, 250, 500)
+
+quad <- finish(quad, "d-quadrant", "Median gross rent ($)", "Night requests / 1,000 (log scale)", TRUE, left = 80, 
+    y_options = list(tickvals = log1p(grid_ticks), ticktext = grid_ticks), shapes = list(list(type = "line", x0 = d$rent_cut, 
+        x1 = d$rent_cut, y0 = 0, y1 = 1, yref = "paper", line = list(color = muted, dash = "dash", width = 1)), 
+        list(type = "line", y0 = log1p(d$night_cut), y1 = log1p(d$night_cut), x0 = 0, x1 = 1, xref = "paper", line = list(color = muted, 
+            dash = "dash", width = 1))))
+
+fit <- stats::lowess(p$rent, p$night_log, f = 0.65)
+
+quad <- plotly::add_lines(quad, x = fit$x, y = fit$y, name = "Local fit", line = list(color = navy, width = 1.6, 
+    dash = "dash"), hoverinfo = "skip")
+
+quad
+})
 ```
 
 :::
@@ -400,7 +1734,31 @@ charts[[4]][[1]]
 ::: {.nyc-viz}
 
 ```{r chart-4-2}
-charts[[4]][[2]]
+local({
+d <- nyc
+
+s <- pair_summary(d)
+
+mg <- rbind(s$pairs[, .(GEOID = a, partner = b_label, gap = night_gap)], s$pairs[, .(GEOID = b, partner = a_label, 
+    gap = night_gap)])
+
+mg <- mg[order(-gap)][, .SD[1L], by = GEOID]
+
+gap_value <- setNames(rep(NA, nrow(d$shapes)), d$shapes$geoid)
+
+gap_value[mg$GEOID] <- mg$gap
+
+hit <- match(mg$GEOID, d$tr$GEOID)
+
+gap_label <- setNames(paste0(d$tr$label[hit], "<br>", show_rent(d$tr$rent[hit]), " gross rent<br>", sprintf("%.1f", 
+    d$tr$night_rate[hit]), " late-night requests per 1,000<br>", "Largest same-rent gap: ", sprintf("%.1f", mg$gap), 
+    " vs ", mg$partner), mg$GEOID)
+
+map <- geo_map(d, "d-quad-map", gap_value, "Largest late-night gap within a $100 rent band", gap_label, bins = c(0, 
+    10, 25, 50, 100, Inf), linked = "d-quadrant")
+
+map
+})
 ```
 
 :::
@@ -417,7 +1775,53 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-4-3}
-charts[[4]][[3]]
+local({
+d <- nyc
+
+s <- pair_summary(d)
+
+measures <- list(list(name = "Night requests / 1,000", unit = "", values = s$pairs$night_gap, color = d_blue, raw = sprintf("%.1f", 
+    s$night_median)), list(name = "NYPD reports / 1,000", unit = "", values = s$pairs$nypd_gap, color = d_orange, 
+    raw = sprintf("%.1f", s$nypd_median)), list(name = "Rail distance (m)", unit = "", values = s$pairs$station_gap, 
+    color = d_green, raw = sprintf("%.0f", s$station_median)))
+
+gaps <- plotly::plot_ly()
+
+for (m in measures) {
+    med <- median(m$values)
+    pts <- ecdf_points(m$values)
+    pts[, `:=`(x, pmax(x/med, 0.02))]
+    gaps <- plotly::add_lines(gaps, x = pts$x, y = pts$y, name = m$name, line = list(color = m$color, width = 2.4), 
+        hovertemplate = paste0(m$name, "<br>%{x:.1f}x the median (", m$raw, m$unit, ")<br>%{y:.0%} of pairs<extra></extra>"))
+}
+
+reach <- rbindlist(lapply(measures, function(m) {
+    data.table(x = as.numeric(quantile(m$values, 0.9))/median(m$values), y = 0.9, label = paste0(sprintf("%.1f", 
+        as.numeric(quantile(m$values, 0.9))/median(m$values)), "x"), color = m$color, name = m$name)
+}))
+
+gaps <- plotly::add_markers(gaps, x = reach$x, y = reach$y, showlegend = FALSE, hoverinfo = "skip", marker = list(color = reach$color, 
+    size = 9, line = list(color = "#FFFFFF", width = 1)))
+
+rug <- quantile(s$pairs$night_gap, probs = seq(0.005, 0.995, length.out = 320))
+
+rug <- pmax(rug, 0.02)/median(s$pairs$night_gap)
+
+gaps <- plotly::add_trace(gaps, x = rug, y = rep(0, length(rug)), type = "scatter", mode = "markers", showlegend = FALSE, 
+    hoverinfo = "skip", marker = list(color = "rgba(35,72,95,0.35)", size = 5, symbol = "line-ns-open"))
+
+gaps <- finish(gaps, "d-pair-gaps", "Gap within the pair, relative to the typical gap", "Share of pairs at or below", 
+    TRUE, left = 84, bottom = 74, x_options = list(type = "log", range = c(-1.8, 2.2), tickvals = c(0.1, 0.25, 
+        0.5, 1, 2, 4, 8, 16, 32), ticktext = c("0.1x", "0.25x", "0.5x", "1x", "2x", "4x", "8x", "16x", "32x")), 
+    shapes = list(list(type = "line", x0 = 1, x1 = 1, y0 = 0, y1 = 1, yref = "paper", line = list(color = muted, 
+        dash = "dot", width = 1.2)), list(type = "line", x0 = 0, x1 = 1, xref = "paper", y0 = 0.9, y1 = 0.9, line = list(color = muted, 
+        dash = "dot", width = 1.2))), annotations = list(list(x = 0.015, y = 0.93, xref = "paper", yref = "y", 
+        text = "90% of pairs", showarrow = FALSE, xanchor = "left", font = list(size = 10, color = muted)), list(x = 0.015, 
+        y = 0.47, xref = "paper", yref = "paper", text = "1x = the typical gap for that indicator", showarrow = FALSE, 
+        xanchor = "left", font = list(size = 10, color = muted))))
+
+gaps
+})
 ```
 
 :::
@@ -429,7 +1833,30 @@ charts[[4]][[3]]
 ::: {.nyc-viz}
 
 ```{r chart-4-4}
-charts[[4]][[4]]
+local({
+d <- nyc
+
+s <- pair_summary(d)
+
+sweep <- plotly::plot_ly(s$sweep, x = ~window)
+
+sweep <- plotly::add_bars(sweep, y = ~pairs/1000, name = "Pairs (thousands)", yaxis = "y2", marker = list(color = "rgba(201,162,39,0.45)", 
+    line = list(width = 0)), hovertemplate = "$%{x} window<br>%{y:.0f} thousand pairs<extra></extra>")
+
+for (q in list(list(name = "90th percentile", at = "p90", color = d_blue), list(name = "75th percentile", at = "p75", 
+    color = d_orange), list(name = "Median", at = "median", color = d_green))) {
+    sweep <- plotly::add_lines(sweep, y = s$sweep[[q$at]], name = q$name, yaxis = "y", line = list(color = q$color, 
+        width = 2.2), marker = list(color = q$color, size = 7, line = list(color = "#FFFFFF", width = 1.2)), hovertemplate = paste0(q$name, 
+        "<br>$%{x} window<br>%{y:.1f} requests per 1,000<extra></extra>"))
+}
+
+sweep <- finish(sweep, "d-pair-threshold", "Largest rent difference inside a pair ($)", "Night-report gap within the pair", 
+    TRUE, left = 76, bottom = 62, x_options = list(tickvals = seq(25, 250, 25), ticktext = paste0("$", seq(25, 
+        250, 25))), yaxis2 = list(overlaying = "y", side = "right", title = "Pairs (thousands)", showgrid = FALSE, 
+        rangemode = "tozero", automargin = TRUE))
+
+sweep
+})
 ```
 
 :::
@@ -444,7 +1871,46 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-4-5}
-charts[[4]][[5]]
+local({
+d <- nyc
+
+s <- pair_summary(d)
+
+rug <- quantile(s$pairs$night_gap, probs = seq(0.005, 0.995, length.out = 320))
+
+rug <- pmax(rug, 0.02)/median(s$pairs$night_gap)
+
+base <- ecdf_points(s$pairs$night_gap)
+
+base[, `:=`(x, pmax(x, 0.05))]
+
+rank <- plotly::add_lines(plotly::plot_ly(), x = base$x, y = base$y, name = "All qualifying pairs", line = list(color = d_blue, 
+    width = 2.4), hoverinfo = "skip")
+
+rug <- quantile(s$pairs$night_gap, probs = seq(0.004, 0.996, length.out = 340))
+
+rank <- plotly::add_trace(rank, x = rug, y = rep(0, length(rug)), type = "scatter", mode = "markers", showlegend = FALSE, 
+    hoverinfo = "skip", marker = list(color = "rgba(33,111,112,0.32)", size = 5, symbol = "line-ns-open"))
+
+rank <- plotly::add_markers(rank, x = s$example$night_gap, y = s$example_night_pct/100, name = "Illustrative pair", 
+    marker = list(color = d_orange, size = 13, symbol = "diamond", line = list(color = "#FFFFFF", width = 1.5)), 
+    hovertemplate = paste0(s$example$a, " vs ", s$example$b, "<br>gap %{x:.1f}<br>%{y:.0%} percentile<extra></extra>"))
+
+top <- max(base$x) * 1.15
+
+rank <- finish(rank, "d-pair-rank", "Night-report gap within the pair (log scale)", "Share of pairs at or below", 
+    TRUE, left = 84, bottom = 74, x_options = list(type = "log", range = c(-0.6, 3.2), tickvals = c(0.5, 1, 2, 
+        5, 10, 25, 50, 100), ticktext = c("0.5", "1", "2", "5", "10", "25", "50", "100")), annotations = list(list(x = log10(s$example$night_gap), 
+        y = s$example_night_pct/100, text = paste(ordinal(s$example_night_pct), "percentile"), showarrow = FALSE, 
+        xanchor = "left", yanchor = "bottom", xshift = 8, font = list(size = 11, color = d_orange)), list(x = log10(s$example$night_gap * 
+        1.25), y = 0.3, text = sprintf("%.0f%% of pairs are wider", 100 - s$example_night_pct), showarrow = FALSE, 
+        xanchor = "left", font = list(size = 10, color = muted))), shapes = list(list(type = "line", x0 = s$example$night_gap, 
+        x1 = s$example$night_gap, y0 = 0, y1 = s$example_night_pct/100, line = list(color = d_orange, dash = "dot", 
+            width = 1.4)), list(type = "rect", x0 = s$example$night_gap, x1 = top, y0 = 0, y1 = 1, fillcolor = "rgba(179,95,73,0.07)", 
+        line = list(width = 0), layer = "below")))
+
+rank
+})
 ```
 
 :::
@@ -456,14 +1922,70 @@ charts[[4]][[5]]
 ::: {.nyc-viz}
 
 ```{r chart-4-6}
-charts[[4]][[6]]
+local({
+d <- nyc
+
+s <- pair_summary(d)
+
+rows <- s$example_rows
+
+hour <- d$tract_hour[GEOID %in% rows$GEOID]
+
+hour <- hour[CJ(GEOID = rows$GEOID, hour = 0:23), on = .(GEOID, hour)]
+
+hour[is.na(N), `:=`(N, 0L)]
+
+hour[, `:=`(rate, 1000 * N/rows$population[match(GEOID, rows$GEOID)])]
+
+colors <- c(d_green, d_purple)
+
+wide <- dcast(hour, hour ~ GEOID, value.var = "rate")
+
+upper <- pmax(wide[[2]], wide[[3]])
+
+lower <- pmin(wide[[2]], wide[[3]])
+
+clock <- plotly::plot_ly()
+
+clock <- plotly::add_trace(clock, x = c(wide$hour, rev(wide$hour)), y = c(upper, rev(lower)), type = "scatter", 
+    mode = "lines", fill = "toself", fillcolor = "rgba(27,79,114,0.08)", line = list(width = 0), hoverinfo = "skip", 
+    showlegend = FALSE, name = "Differences")
+
+late <- wide$hour >= 22 | wide$hour < 6
+
+for (grp in c(TRUE, FALSE)) {
+    idx <- which(late == grp)
+    clock <- plotly::add_segments(clock, x = wide$hour[idx], xend = wide$hour[idx], y = lower[idx], yend = upper[idx], 
+        showlegend = FALSE, hoverinfo = "skip", line = list(color = if (grp) "rgba(125,60,152,0.65)" else "rgba(27,79,114,0.22)", 
+            width = 2.4))
+}
+
+peak <- wide[which.max(upper - lower)]
+
+for (i in seq_len(nrow(rows))) {
+    sub <- hour[GEOID == rows$GEOID[i]][order(hour)]
+    clock <- plotly::add_lines(clock, x = sub$hour, y = sub$rate, name = paste0(rows$label[i], " · ", show_rent(rows$rent[i])), 
+        line = list(color = colors[i], width = 2.6), hovertemplate = paste0(rows$label[i], "<br>%{x}:00<br>%{y:.1f} requests per 1,000<extra></extra>"))
+}
+
+clock <- finish(clock, "d-example-hour", "Local hour", "2024 requests per 1,000 residents", TRUE, bottom = 93, 
+    x_options = list(dtick = 3), y_options = list(rangemode = "tozero"), shapes = list(list(type = "rect", x0 = 0, 
+        x1 = 6, y0 = 0, y1 = 1, yref = "paper", line = list(width = 0), fillcolor = "rgba(35,72,95,0.07)", layer = "below"), 
+        list(type = "rect", x0 = 22, x1 = 24, y0 = 0, y1 = 1, yref = "paper", line = list(width = 0), fillcolor = "rgba(35,72,95,0.07)", 
+            layer = "below")), annotations = list(list(x = peak$hour, y = max(upper[peak$hour + 1], 0) * 1.03, 
+        text = sprintf("widest at %02d:00", peak$hour), showarrow = FALSE, yanchor = "bottom", font = list(size = 10, 
+            color = d_orange)), list(x = 14, y = 1.02, yref = "paper", text = "Shaded: 22:00-05:59  ·  bars: hourly gap", 
+        showarrow = FALSE, font = list(size = 10.5, color = muted))))
+
+clock
+})
 ```
 
 :::
 
 <p class="nyc-source">2024 reports · Same-borough pairs · Excludes $3,500+ rents · Descriptive comparison</p>
 
-Weiye Xu · 2430026242 {#profiles data-orientation=rows}
+Xu Weiye · 2430026242 {#profiles data-orientation=rows}
 ==========================================
 
 
@@ -480,7 +2002,84 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-5-1}
-charts[[5]][[1]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(group, factor(profile_names[cluster], levels = profile_names))]
+
+groups <- setNames(cluster_colors, profile_names)
+
+detail_tip <- paste0(p$label, "<br>", p$group, "<br>", show_rent(p$rent), " gross rent | ", show_n(p$station_m), 
+    " m to rail")
+
+detail_pop <- paste0("<strong>", htmltools::htmlEscape(p$label), "</strong><br>", "GEOID: ", p$GEOID, " | NTA: ", 
+    htmltools::htmlEscape(p$NTA), "<br>", "<strong>", p$group, "</strong><br>", "Median gross rent: ", show_rent(p$rent), 
+    "<br>", "Nighttime noise: ", sprintf("%.1f", p$night_rate), " / 1,000<br>", "NYPD complaints: ", sprintf("%.1f", 
+        p$nypd_rate), " / 1,000<br>", "Nearest rail: ", show_n(p$station_m), " m (", htmltools::htmlEscape(p$station_name), 
+    ")")
+
+shapes <- d$shapes
+
+idx <- match(shapes$geoid, p$GEOID)
+
+shapes$group_label <- ifelse(is.na(idx), "Excluded", as.character(p$group[idx]))
+
+shapes$tip_html <- ifelse(is.na(idx), paste0(d$tr$label[match(shapes$geoid, d$tr$GEOID)], " - missing or excluded"), 
+    detail_tip[idx])
+
+shapes$pop_html <- ifelse(is.na(idx), paste0("<strong>", htmltools::htmlEscape(d$tr$label[match(shapes$geoid, d$tr$GEOID)]), 
+    "</strong><br>Excluded from joint profile sample (&lt;500 residents or missing rent)."), detail_pop[idx])
+
+pal <- leaflet::colorFactor(unname(groups), levels = profile_names, na.color = "#E4E8E5")
+
+map <- leaflet::leaflet(shapes, options = leaflet::leafletOptions(preferCanvas = TRUE, zoomSnap = 0.25), height = 344)
+
+bg <- shapes[shapes$group_label == "Excluded", ]
+
+if (nrow(bg) > 0L) {
+    bg_tips <- lapply(bg$tip_html, htmltools::HTML)
+    map <- leaflet::addPolygons(map, data = bg, layerId = bg$geoid, group = "Excluded tracts", fillColor = "#E4E8E5", 
+        fillOpacity = 0.65, color = "#FFFFFF", weight = 0.5, label = bg_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = bg$pop_html)
+}
+
+for (gname in profile_names) {
+    sub_sf <- shapes[shapes$group_label == gname, ]
+    if (nrow(sub_sf) == 0L) 
+        next
+    sub_tips <- lapply(strsplit(sub_sf$tip_html, "<br>", fixed = TRUE), function(lines) {
+        htmltools::HTML(paste(htmltools::htmlEscape(lines), collapse = "<br>"))
+    })
+    map <- leaflet::addPolygons(map, data = sub_sf, layerId = sub_sf$geoid, group = gname, fillColor = groups[[gname]], 
+        fillOpacity = 0.9, color = "#FFFFFF", weight = 0.6, label = sub_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = sub_sf$pop_html, highlightOptions = leaflet::highlightOptions(color = navy, 
+            weight = 2.2, bringToFront = TRUE))
+}
+
+st <- d$stations
+
+map <- leaflet::addCircleMarkers(map, lng = st$longitude, lat = st$latitude, radius = 2.5, group = "MTA Stations", 
+    label = paste(st$display_name, "-", st$daytime_routes), fillColor = "#C35C3C", fillOpacity = 0.8, color = "#FFFFFF", 
+    weight = 0.45)
+
+map <- leaflet::addLayersControl(map, overlayGroups = c(profile_names, "MTA Stations"), options = leaflet::layersControlOptions(collapsed = TRUE))
+
+map <- leaflet::hideGroup(map, "MTA Stations")
+
+map <- leaflet::addLegend(map, pal = pal, values = factor(profile_names, levels = profile_names), title = "Tract Profile", 
+    position = "bottomright", opacity = 0.92)
+
+map <- leaflet::fitBounds(map, -74.26, 40.49, -73.69, 40.92)
+
+map$elementId <- "e-cluster-map"
+
+map <- htmlwidgets::onRender(map, "function(el, x, config) {\n    const map = this;\n    window.nycMaps = window.nycMaps || {};\n    window.nycMaps[el.id] = map;\n    config.ids.forEach(function(id) {\n      const shape = map.layerManager.getLayer('shape', id);\n      if (shape) {\n        shape.on('click', function() {\n          document.dispatchEvent(\n            new CustomEvent('nyc-tract-select', { detail: { id: id, map: el.id, plot: config.plot } })\n          );\n        });\n      }\n    });\n  }", 
+    list(ids = p$GEOID, plot = "e-pca"))
+
+map
+})
 ```
 
 :::
@@ -494,7 +2093,78 @@ charts[[5]][[1]]
 ::: {.nyc-viz}
 
 ```{r chart-5-2}
-charts[[5]][[2]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(group, factor(profile_names[cluster], levels = profile_names))]
+
+groups <- setNames(cluster_colors, profile_names)
+
+detail_tip <- paste0(p$label, "<br>", p$group, "<br>", show_rent(p$rent), " gross rent | ", show_n(p$station_m), 
+    " m to rail")
+
+detail_pop <- paste0("<strong>", htmltools::htmlEscape(p$label), "</strong><br>", "GEOID: ", p$GEOID, " | NTA: ", 
+    htmltools::htmlEscape(p$NTA), "<br>", "<strong>", p$group, "</strong><br>", "Median gross rent: ", show_rent(p$rent), 
+    "<br>", "Nighttime noise: ", sprintf("%.1f", p$night_rate), " / 1,000<br>", "NYPD complaints: ", sprintf("%.1f", 
+        p$nypd_rate), " / 1,000<br>", "Nearest rail: ", show_n(p$station_m), " m (", htmltools::htmlEscape(p$station_name), 
+    ")")
+
+shapes <- d$shapes
+
+idx <- match(shapes$geoid, p$GEOID)
+
+shapes$group_label <- ifelse(is.na(idx), "Excluded", as.character(p$group[idx]))
+
+shapes$tip_html <- ifelse(is.na(idx), paste0(d$tr$label[match(shapes$geoid, d$tr$GEOID)], " - missing or excluded"), 
+    detail_tip[idx])
+
+shapes$pop_html <- ifelse(is.na(idx), paste0("<strong>", htmltools::htmlEscape(d$tr$label[match(shapes$geoid, d$tr$GEOID)]), 
+    "</strong><br>Excluded from joint profile sample (&lt;500 residents or missing rent)."), detail_pop[idx])
+
+map <- leaflet::leaflet(shapes, options = leaflet::leafletOptions(preferCanvas = TRUE, zoomSnap = 0.25), height = 344)
+
+bg <- shapes[shapes$group_label == "Excluded", ]
+
+if (nrow(bg) > 0L) {
+    bg_tips <- lapply(bg$tip_html, htmltools::HTML)
+    map <- leaflet::addPolygons(map, data = bg, layerId = bg$geoid, group = "Excluded tracts", fillColor = "#E4E8E5", 
+        fillOpacity = 0.65, color = "#FFFFFF", weight = 0.5, label = bg_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = bg$pop_html)
+}
+
+for (gname in profile_names) {
+    sub_sf <- shapes[shapes$group_label == gname, ]
+    if (nrow(sub_sf) == 0L) 
+        next
+    sub_tips <- lapply(strsplit(sub_sf$tip_html, "<br>", fixed = TRUE), function(lines) {
+        htmltools::HTML(paste(htmltools::htmlEscape(lines), collapse = "<br>"))
+    })
+    map <- leaflet::addPolygons(map, data = sub_sf, layerId = sub_sf$geoid, group = gname, fillColor = groups[[gname]], 
+        fillOpacity = 0.9, color = "#FFFFFF", weight = 0.6, label = sub_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = sub_sf$pop_html, highlightOptions = leaflet::highlightOptions(color = navy, 
+            weight = 2.2, bringToFront = TRUE))
+}
+
+boro_mix <- p[, .N, by = .(borough, group)]
+
+boro_mix[, `:=`(share, N/sum(N)), by = borough]
+
+boro_fig <- plotly::plot_ly()
+
+for (gname in profile_names) {
+    sub <- boro_mix[group == gname][match(borough_order, borough)]
+    sub[is.na(N), `:=`(N = 0L, share = 0)]
+    boro_fig <- plotly::add_bars(boro_fig, x = borough_order, y = sub$share, name = gname, marker = list(color = groups[[gname]]), 
+        customdata = show_n(sub$N), hovertemplate = "%{x}<br>%{y:.1%} (%{customdata} tracts)<extra>%{fullData.name}</extra>")
+}
+
+boro_fig <- finish(boro_fig, "e-boro-mix", "", "Share of profile tracts", TRUE, bottom = 78, barmode = "stack", 
+    x_options = list(categoryorder = "array", categoryarray = borough_order, tickangle = -15), y_options = list(tickformat = ".0%"))
+
+boro_fig
+})
 ```
 
 :::
@@ -511,7 +2181,55 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-5-3}
-charts[[5]][[3]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(group, factor(profile_names[cluster], levels = profile_names))]
+
+groups <- setNames(cluster_colors, profile_names)
+
+detail_tip <- paste0(p$label, "<br>", p$group, "<br>", show_rent(p$rent), " gross rent | ", show_n(p$station_m), 
+    " m to rail")
+
+feature <- with(p, cbind(pmin(rent, 3500), log1p(night_rate), log1p(nypd_rate), log1p(station_m), log1p(density)))
+
+colnames(feature) <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+z <- scale(feature)
+
+pca_fit <- prcomp(z, center = FALSE, scale. = FALSE)
+
+loadings <- pca_fit$rotation[, 1:2, drop = FALSE]
+
+arrow_scale <- 4.5
+
+short_load <- c("Rent", "Night noise", "NYPD", "Rail dist.", "Density")
+
+label_nudge <- list(c(-0.35, 0.35), c(0.45, -0.35), c(0.55, 0.25), c(0.45, 0.3), c(-0.45, -0.35))
+
+pca_fig <- points_by(p, "PC1", "PC2", "group", groups, detail_tip)
+
+biplot_annots <- list()
+
+for (i in seq_len(nrow(loadings))) {
+    lx <- loadings[i, 1] * arrow_scale
+    ly <- loadings[i, 2] * arrow_scale
+    biplot_annots[[length(biplot_annots) + 1L]] <- list(x = lx, y = ly, ax = 0, ay = 0, xref = "x", yref = "y", 
+        axref = "x", ayref = "y", text = "", showarrow = TRUE, arrowhead = 2, arrowsize = 1, arrowwidth = 1.8, 
+        arrowcolor = "#173743")
+    biplot_annots[[length(biplot_annots) + 1L]] <- list(x = lx + label_nudge[[i]][1], y = ly + label_nudge[[i]][2], 
+        xref = "x", yref = "y", showarrow = FALSE, text = paste0("<b>", short_load[i], "</b>"), font = list(size = 10, 
+            color = "#173743"), bgcolor = "rgba(255,255,255,0.86)", bordercolor = "rgba(23,55,67,0.22)", borderwidth = 1, 
+        borderpad = 2)
+}
+
+pca_fig <- finish(pca_fig, "e-pca", sprintf("PC1 (%.0f%% of variance)", d$scores[1] * 100), sprintf("PC2 (%.0f%% of variance)", 
+    d$scores[2] * 100), TRUE, bottom = 75, annotations = biplot_annots)
+
+pca_fig
+})
 ```
 
 :::
@@ -528,7 +2246,38 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-5-4}
-charts[[5]][[4]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(group, factor(profile_names[cluster], levels = profile_names))]
+
+med_tbl <- p[, .(rent = median(as.numeric(rent)), night = median(night_rate), nypd = median(nypd_rate), rail = median(station_m), 
+    dens = median(density)), by = cluster][order(cluster)]
+
+short_feats <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+raw_strings <- list(show_dollar(med_tbl$rent), sprintf("%.1f / 1k", med_tbl$night), sprintf("%.1f / 1k", med_tbl$nypd), 
+    paste0(show_n(med_tbl$rail), " m"), paste0(show_n(med_tbl$dens), " / km2"))
+
+centers_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    z_vals <- as.numeric(d$centers[k, ])
+    raw_k <- vapply(raw_strings, function(v) v[k], character(1))
+    centers_fig <- plotly::add_trace(centers_fig, type = "scatter", mode = "lines+markers", x = short_feats, y = z_vals, 
+        name = profile_names[k], line = list(color = cluster_colors[k], width = 2.6), marker = list(color = cluster_colors[k], 
+            size = 8), customdata = raw_k, hovertemplate = paste0("<b>%{fullData.name}</b><br>", "%{x}: %{y:+.2f} SD<br>", 
+            "Cluster median: %{customdata}<extra></extra>"))
+}
+
+centers_fig <- finish(centers_fig, "e-centers", "", "Standardized z-score (SD)", TRUE, bottom = 75, x_options = list(categoryorder = "array", 
+    categoryarray = short_feats, tickangle = -12), shapes = list(list(type = "line", x0 = 0, x1 = 1, xref = "paper", 
+    y0 = 0, y1 = 0, line = list(color = muted, dash = "dash", width = 1.2))))
+
+centers_fig
+})
 ```
 
 :::
@@ -542,7 +2291,111 @@ charts[[5]][[4]]
 ::: {.nyc-viz}
 
 ```{r chart-5-5}
-charts[[5]][[5]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(group, factor(profile_names[cluster], levels = profile_names))]
+
+groups <- setNames(cluster_colors, profile_names)
+
+detail_tip <- paste0(p$label, "<br>", p$group, "<br>", show_rent(p$rent), " gross rent | ", show_n(p$station_m), 
+    " m to rail")
+
+detail_pop <- paste0("<strong>", htmltools::htmlEscape(p$label), "</strong><br>", "GEOID: ", p$GEOID, " | NTA: ", 
+    htmltools::htmlEscape(p$NTA), "<br>", "<strong>", p$group, "</strong><br>", "Median gross rent: ", show_rent(p$rent), 
+    "<br>", "Nighttime noise: ", sprintf("%.1f", p$night_rate), " / 1,000<br>", "NYPD complaints: ", sprintf("%.1f", 
+        p$nypd_rate), " / 1,000<br>", "Nearest rail: ", show_n(p$station_m), " m (", htmltools::htmlEscape(p$station_name), 
+    ")")
+
+shapes <- d$shapes
+
+idx <- match(shapes$geoid, p$GEOID)
+
+shapes$group_label <- ifelse(is.na(idx), "Excluded", as.character(p$group[idx]))
+
+shapes$tip_html <- ifelse(is.na(idx), paste0(d$tr$label[match(shapes$geoid, d$tr$GEOID)], " - missing or excluded"), 
+    detail_tip[idx])
+
+shapes$pop_html <- ifelse(is.na(idx), paste0("<strong>", htmltools::htmlEscape(d$tr$label[match(shapes$geoid, d$tr$GEOID)]), 
+    "</strong><br>Excluded from joint profile sample (&lt;500 residents or missing rent)."), detail_pop[idx])
+
+map <- leaflet::leaflet(shapes, options = leaflet::leafletOptions(preferCanvas = TRUE, zoomSnap = 0.25), height = 344)
+
+bg <- shapes[shapes$group_label == "Excluded", ]
+
+if (nrow(bg) > 0L) {
+    bg_tips <- lapply(bg$tip_html, htmltools::HTML)
+    map <- leaflet::addPolygons(map, data = bg, layerId = bg$geoid, group = "Excluded tracts", fillColor = "#E4E8E5", 
+        fillOpacity = 0.65, color = "#FFFFFF", weight = 0.5, label = bg_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = bg$pop_html)
+}
+
+for (gname in profile_names) {
+    sub_sf <- shapes[shapes$group_label == gname, ]
+    if (nrow(sub_sf) == 0L) 
+        next
+    sub_tips <- lapply(strsplit(sub_sf$tip_html, "<br>", fixed = TRUE), function(lines) {
+        htmltools::HTML(paste(htmltools::htmlEscape(lines), collapse = "<br>"))
+    })
+    map <- leaflet::addPolygons(map, data = sub_sf, layerId = sub_sf$geoid, group = gname, fillColor = groups[[gname]], 
+        fillOpacity = 0.9, color = "#FFFFFF", weight = 0.6, label = sub_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = sub_sf$pop_html, highlightOptions = leaflet::highlightOptions(color = navy, 
+            weight = 2.2, bringToFront = TRUE))
+}
+
+boro_mix <- p[, .N, by = .(borough, group)]
+
+boro_mix[, `:=`(share, N/sum(N)), by = borough]
+
+boro_fig <- plotly::plot_ly()
+
+for (gname in profile_names) {
+    sub <- boro_mix[group == gname][match(borough_order, borough)]
+    sub[is.na(N), `:=`(N = 0L, share = 0)]
+    boro_fig <- plotly::add_bars(boro_fig, x = borough_order, y = sub$share, name = gname, marker = list(color = groups[[gname]]), 
+        customdata = show_n(sub$N), hovertemplate = "%{x}<br>%{y:.1%} (%{customdata} tracts)<extra>%{fullData.name}</extra>")
+}
+
+med_tbl <- p[, .(rent = median(as.numeric(rent)), night = median(night_rate), nypd = median(nypd_rate), rail = median(station_m), 
+    dens = median(density)), by = cluster][order(cluster)]
+
+short_feats <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+raw_strings <- list(show_dollar(med_tbl$rent), sprintf("%.1f / 1k", med_tbl$night), sprintf("%.1f / 1k", med_tbl$nypd), 
+    paste0(show_n(med_tbl$rail), " m"), paste0(show_n(med_tbl$dens), " / km2"))
+
+centers_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    z_vals <- as.numeric(d$centers[k, ])
+    raw_k <- vapply(raw_strings, function(v) v[k], character(1))
+    centers_fig <- plotly::add_trace(centers_fig, type = "scatter", mode = "lines+markers", x = short_feats, y = z_vals, 
+        name = profile_names[k], line = list(color = cluster_colors[k], width = 2.6), marker = list(color = cluster_colors[k], 
+            size = 8), customdata = raw_k, hovertemplate = paste0("<b>%{fullData.name}</b><br>", "%{x}: %{y:+.2f} SD<br>", 
+            "Cluster median: %{customdata}<extra></extra>"))
+}
+
+fit_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    gname <- profile_names[k]
+    s <- p[cluster == k, silhouette]
+    fit_fig <- plotly::add_boxplot(fit_fig, x = rep(gname, length(s)), y = s, name = gname, showlegend = FALSE, 
+        marker = list(color = cluster_colors[k], size = 4), line = list(color = cluster_colors[k]), boxpoints = "outliers", 
+        fillcolor = grDevices::adjustcolor(cluster_colors[k], 0.25))
+}
+
+fit_fig <- finish(fit_fig, "e-fit", "", "Silhouette width", FALSE, bottom = 82, x_options = list(categoryorder = "array", 
+    categoryarray = profile_names, tickangle = -14), shapes = list(list(type = "line", x0 = 0, x1 = 1, xref = "paper", 
+    y0 = 0, y1 = 0, line = list(color = clay, dash = "dash", width = 1.3)), list(type = "line", x0 = 0, x1 = 1, 
+    xref = "paper", y0 = 0.1, y1 = 0.1, line = list(color = muted, dash = "dot", width = 1.2))), annotations = list(list(x = 0.99, 
+    y = 0.12, xref = "paper", yref = "y", xanchor = "right", text = "Blurry boundary (< 0.10)", showarrow = FALSE, 
+    font = list(size = 10, color = muted))))
+
+fit_fig
+})
 ```
 
 :::
@@ -559,7 +2412,143 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-5-6}
-charts[[5]][[6]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(group, factor(profile_names[cluster], levels = profile_names))]
+
+groups <- setNames(cluster_colors, profile_names)
+
+detail_tip <- paste0(p$label, "<br>", p$group, "<br>", show_rent(p$rent), " gross rent | ", show_n(p$station_m), 
+    " m to rail")
+
+detail_pop <- paste0("<strong>", htmltools::htmlEscape(p$label), "</strong><br>", "GEOID: ", p$GEOID, " | NTA: ", 
+    htmltools::htmlEscape(p$NTA), "<br>", "<strong>", p$group, "</strong><br>", "Median gross rent: ", show_rent(p$rent), 
+    "<br>", "Nighttime noise: ", sprintf("%.1f", p$night_rate), " / 1,000<br>", "NYPD complaints: ", sprintf("%.1f", 
+        p$nypd_rate), " / 1,000<br>", "Nearest rail: ", show_n(p$station_m), " m (", htmltools::htmlEscape(p$station_name), 
+    ")")
+
+shapes <- d$shapes
+
+idx <- match(shapes$geoid, p$GEOID)
+
+shapes$group_label <- ifelse(is.na(idx), "Excluded", as.character(p$group[idx]))
+
+shapes$tip_html <- ifelse(is.na(idx), paste0(d$tr$label[match(shapes$geoid, d$tr$GEOID)], " - missing or excluded"), 
+    detail_tip[idx])
+
+shapes$pop_html <- ifelse(is.na(idx), paste0("<strong>", htmltools::htmlEscape(d$tr$label[match(shapes$geoid, d$tr$GEOID)]), 
+    "</strong><br>Excluded from joint profile sample (&lt;500 residents or missing rent)."), detail_pop[idx])
+
+map <- leaflet::leaflet(shapes, options = leaflet::leafletOptions(preferCanvas = TRUE, zoomSnap = 0.25), height = 344)
+
+bg <- shapes[shapes$group_label == "Excluded", ]
+
+if (nrow(bg) > 0L) {
+    bg_tips <- lapply(bg$tip_html, htmltools::HTML)
+    map <- leaflet::addPolygons(map, data = bg, layerId = bg$geoid, group = "Excluded tracts", fillColor = "#E4E8E5", 
+        fillOpacity = 0.65, color = "#FFFFFF", weight = 0.5, label = bg_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = bg$pop_html)
+}
+
+for (gname in profile_names) {
+    sub_sf <- shapes[shapes$group_label == gname, ]
+    if (nrow(sub_sf) == 0L) 
+        next
+    sub_tips <- lapply(strsplit(sub_sf$tip_html, "<br>", fixed = TRUE), function(lines) {
+        htmltools::HTML(paste(htmltools::htmlEscape(lines), collapse = "<br>"))
+    })
+    map <- leaflet::addPolygons(map, data = sub_sf, layerId = sub_sf$geoid, group = gname, fillColor = groups[[gname]], 
+        fillOpacity = 0.9, color = "#FFFFFF", weight = 0.6, label = sub_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = sub_sf$pop_html, highlightOptions = leaflet::highlightOptions(color = navy, 
+            weight = 2.2, bringToFront = TRUE))
+}
+
+boro_mix <- p[, .N, by = .(borough, group)]
+
+boro_mix[, `:=`(share, N/sum(N)), by = borough]
+
+boro_fig <- plotly::plot_ly()
+
+for (gname in profile_names) {
+    sub <- boro_mix[group == gname][match(borough_order, borough)]
+    sub[is.na(N), `:=`(N = 0L, share = 0)]
+    boro_fig <- plotly::add_bars(boro_fig, x = borough_order, y = sub$share, name = gname, marker = list(color = groups[[gname]]), 
+        customdata = show_n(sub$N), hovertemplate = "%{x}<br>%{y:.1%} (%{customdata} tracts)<extra>%{fullData.name}</extra>")
+}
+
+feature <- with(p, cbind(pmin(rent, 3500), log1p(night_rate), log1p(nypd_rate), log1p(station_m), log1p(density)))
+
+colnames(feature) <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+z <- scale(feature)
+
+med_tbl <- p[, .(rent = median(as.numeric(rent)), night = median(night_rate), nypd = median(nypd_rate), rail = median(station_m), 
+    dens = median(density)), by = cluster][order(cluster)]
+
+short_feats <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+raw_strings <- list(show_dollar(med_tbl$rent), sprintf("%.1f / 1k", med_tbl$night), sprintf("%.1f / 1k", med_tbl$nypd), 
+    paste0(show_n(med_tbl$rail), " m"), paste0(show_n(med_tbl$dens), " / km2"))
+
+centers_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    z_vals <- as.numeric(d$centers[k, ])
+    raw_k <- vapply(raw_strings, function(v) v[k], character(1))
+    centers_fig <- plotly::add_trace(centers_fig, type = "scatter", mode = "lines+markers", x = short_feats, y = z_vals, 
+        name = profile_names[k], line = list(color = cluster_colors[k], width = 2.6), marker = list(color = cluster_colors[k], 
+            size = 8), customdata = raw_k, hovertemplate = paste0("<b>%{fullData.name}</b><br>", "%{x}: %{y:+.2f} SD<br>", 
+            "Cluster median: %{customdata}<extra></extra>"))
+}
+
+fit_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    gname <- profile_names[k]
+    s <- p[cluster == k, silhouette]
+    fit_fig <- plotly::add_boxplot(fit_fig, x = rep(gname, length(s)), y = s, name = gname, showlegend = FALSE, 
+        marker = list(color = cluster_colors[k], size = 4), line = list(color = cluster_colors[k]), boxpoints = "outliers", 
+        fillcolor = grDevices::adjustcolor(cluster_colors[k], 0.25))
+}
+
+dist_mat <- sapply(1:4, function(k) {
+    ctr <- d$centers[k, ]
+    sqrt(rowSums(sweep(z, 2L, ctr, "-")^2))
+})
+
+own_dist <- dist_mat[cbind(seq_len(nrow(p)), p$cluster)]
+
+other_mat <- dist_mat
+
+other_mat[cbind(seq_len(nrow(p)), p$cluster)] <- Inf
+
+sec_cluster <- max.col(-other_mat, ties.method = "first")
+
+sec_dist <- other_mat[cbind(seq_len(nrow(p)), sec_cluster)]
+
+p[, `:=`(dist_ratio = own_dist/sec_dist, neighbor_cluster = sec_cluster, is_blurry = silhouette < 0.1)]
+
+pair_dt <- p[is_blurry == TRUE, .(blurry_n = .N, neg_n = sum(silhouette < 0), mean_ratio = mean(dist_ratio)), by = .(c_low = pmin(cluster, 
+    neighbor_cluster), c_high = pmax(cluster, neighbor_cluster))][order(-blurry_n)]
+
+pair_dt[, `:=`(pair_label, paste0("P", c_low, " <-> P", c_high))]
+
+pair_dt <- pair_dt[order(blurry_n)]
+
+boundary_fig <- plotly::plot_ly(type = "bar", orientation = "h", x = pair_dt$blurry_n, y = pair_dt$pair_label, 
+    marker = list(color = ifelse(pair_dt$blurry_n >= 100, clay, teal)), customdata = cbind(pair_dt$neg_n, sprintf("%.2f", 
+        pair_dt$mean_ratio), sprintf("%.1f%%", 100 * pair_dt$blurry_n/sum(pair_dt$blurry_n))), hovertemplate = paste0("<b>%{y}</b><br>", 
+        "Blurry tracts (sil < 0.10): %{x} (%{customdata[2]} of transition zone)<br>", "Negative silhouette: %{customdata[0]} tracts<br>", 
+        "Mean d_own / d_second: %{customdata[1]}<extra></extra>"))
+
+boundary_fig <- finish(boundary_fig, "e-boundary", "Tracts in blurry transition zone (silhouette < 0.10)", "", 
+    FALSE, left = 96, bottom = 60, y_options = list(categoryorder = "array", categoryarray = pair_dt$pair_label))
+
+boundary_fig
+})
 ```
 
 :::
@@ -576,7 +2565,188 @@ Row
 ::: {.nyc-viz}
 
 ```{r chart-5-7}
-charts[[5]][[7]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(group, factor(profile_names[cluster], levels = profile_names))]
+
+groups <- setNames(cluster_colors, profile_names)
+
+detail_tip <- paste0(p$label, "<br>", p$group, "<br>", show_rent(p$rent), " gross rent | ", show_n(p$station_m), 
+    " m to rail")
+
+detail_pop <- paste0("<strong>", htmltools::htmlEscape(p$label), "</strong><br>", "GEOID: ", p$GEOID, " | NTA: ", 
+    htmltools::htmlEscape(p$NTA), "<br>", "<strong>", p$group, "</strong><br>", "Median gross rent: ", show_rent(p$rent), 
+    "<br>", "Nighttime noise: ", sprintf("%.1f", p$night_rate), " / 1,000<br>", "NYPD complaints: ", sprintf("%.1f", 
+        p$nypd_rate), " / 1,000<br>", "Nearest rail: ", show_n(p$station_m), " m (", htmltools::htmlEscape(p$station_name), 
+    ")")
+
+shapes <- d$shapes
+
+idx <- match(shapes$geoid, p$GEOID)
+
+shapes$group_label <- ifelse(is.na(idx), "Excluded", as.character(p$group[idx]))
+
+shapes$tip_html <- ifelse(is.na(idx), paste0(d$tr$label[match(shapes$geoid, d$tr$GEOID)], " - missing or excluded"), 
+    detail_tip[idx])
+
+shapes$pop_html <- ifelse(is.na(idx), paste0("<strong>", htmltools::htmlEscape(d$tr$label[match(shapes$geoid, d$tr$GEOID)]), 
+    "</strong><br>Excluded from joint profile sample (&lt;500 residents or missing rent)."), detail_pop[idx])
+
+map <- leaflet::leaflet(shapes, options = leaflet::leafletOptions(preferCanvas = TRUE, zoomSnap = 0.25), height = 344)
+
+bg <- shapes[shapes$group_label == "Excluded", ]
+
+if (nrow(bg) > 0L) {
+    bg_tips <- lapply(bg$tip_html, htmltools::HTML)
+    map <- leaflet::addPolygons(map, data = bg, layerId = bg$geoid, group = "Excluded tracts", fillColor = "#E4E8E5", 
+        fillOpacity = 0.65, color = "#FFFFFF", weight = 0.5, label = bg_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = bg$pop_html)
+}
+
+for (gname in profile_names) {
+    sub_sf <- shapes[shapes$group_label == gname, ]
+    if (nrow(sub_sf) == 0L) 
+        next
+    sub_tips <- lapply(strsplit(sub_sf$tip_html, "<br>", fixed = TRUE), function(lines) {
+        htmltools::HTML(paste(htmltools::htmlEscape(lines), collapse = "<br>"))
+    })
+    map <- leaflet::addPolygons(map, data = sub_sf, layerId = sub_sf$geoid, group = gname, fillColor = groups[[gname]], 
+        fillOpacity = 0.9, color = "#FFFFFF", weight = 0.6, label = sub_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = sub_sf$pop_html, highlightOptions = leaflet::highlightOptions(color = navy, 
+            weight = 2.2, bringToFront = TRUE))
+}
+
+boro_mix <- p[, .N, by = .(borough, group)]
+
+boro_mix[, `:=`(share, N/sum(N)), by = borough]
+
+boro_fig <- plotly::plot_ly()
+
+for (gname in profile_names) {
+    sub <- boro_mix[group == gname][match(borough_order, borough)]
+    sub[is.na(N), `:=`(N = 0L, share = 0)]
+    boro_fig <- plotly::add_bars(boro_fig, x = borough_order, y = sub$share, name = gname, marker = list(color = groups[[gname]]), 
+        customdata = show_n(sub$N), hovertemplate = "%{x}<br>%{y:.1%} (%{customdata} tracts)<extra>%{fullData.name}</extra>")
+}
+
+feature <- with(p, cbind(pmin(rent, 3500), log1p(night_rate), log1p(nypd_rate), log1p(station_m), log1p(density)))
+
+colnames(feature) <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+z <- scale(feature)
+
+pca_fit <- prcomp(z, center = FALSE, scale. = FALSE)
+
+loadings <- pca_fit$rotation[, 1:2, drop = FALSE]
+
+arrow_scale <- 4.5
+
+short_load <- c("Rent", "Night noise", "NYPD", "Rail dist.", "Density")
+
+label_nudge <- list(c(-0.35, 0.35), c(0.45, -0.35), c(0.55, 0.25), c(0.45, 0.3), c(-0.45, -0.35))
+
+biplot_annots <- list()
+
+for (i in seq_len(nrow(loadings))) {
+    lx <- loadings[i, 1] * arrow_scale
+    ly <- loadings[i, 2] * arrow_scale
+    biplot_annots[[length(biplot_annots) + 1L]] <- list(x = lx, y = ly, ax = 0, ay = 0, xref = "x", yref = "y", 
+        axref = "x", ayref = "y", text = "", showarrow = TRUE, arrowhead = 2, arrowsize = 1, arrowwidth = 1.8, 
+        arrowcolor = "#173743")
+    biplot_annots[[length(biplot_annots) + 1L]] <- list(x = lx + label_nudge[[i]][1], y = ly + label_nudge[[i]][2], 
+        xref = "x", yref = "y", showarrow = FALSE, text = paste0("<b>", short_load[i], "</b>"), font = list(size = 10, 
+            color = "#173743"), bgcolor = "rgba(255,255,255,0.86)", bordercolor = "rgba(23,55,67,0.22)", borderwidth = 1, 
+        borderpad = 2)
+}
+
+med_tbl <- p[, .(rent = median(as.numeric(rent)), night = median(night_rate), nypd = median(nypd_rate), rail = median(station_m), 
+    dens = median(density)), by = cluster][order(cluster)]
+
+short_feats <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+raw_strings <- list(show_dollar(med_tbl$rent), sprintf("%.1f / 1k", med_tbl$night), sprintf("%.1f / 1k", med_tbl$nypd), 
+    paste0(show_n(med_tbl$rail), " m"), paste0(show_n(med_tbl$dens), " / km2"))
+
+centers_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    z_vals <- as.numeric(d$centers[k, ])
+    raw_k <- vapply(raw_strings, function(v) v[k], character(1))
+    centers_fig <- plotly::add_trace(centers_fig, type = "scatter", mode = "lines+markers", x = short_feats, y = z_vals, 
+        name = profile_names[k], line = list(color = cluster_colors[k], width = 2.6), marker = list(color = cluster_colors[k], 
+            size = 8), customdata = raw_k, hovertemplate = paste0("<b>%{fullData.name}</b><br>", "%{x}: %{y:+.2f} SD<br>", 
+            "Cluster median: %{customdata}<extra></extra>"))
+}
+
+fit_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    gname <- profile_names[k]
+    s <- p[cluster == k, silhouette]
+    fit_fig <- plotly::add_boxplot(fit_fig, x = rep(gname, length(s)), y = s, name = gname, showlegend = FALSE, 
+        marker = list(color = cluster_colors[k], size = 4), line = list(color = cluster_colors[k]), boxpoints = "outliers", 
+        fillcolor = grDevices::adjustcolor(cluster_colors[k], 0.25))
+}
+
+dist_mat <- sapply(1:4, function(k) {
+    ctr <- d$centers[k, ]
+    sqrt(rowSums(sweep(z, 2L, ctr, "-")^2))
+})
+
+own_dist <- dist_mat[cbind(seq_len(nrow(p)), p$cluster)]
+
+other_mat <- dist_mat
+
+other_mat[cbind(seq_len(nrow(p)), p$cluster)] <- Inf
+
+sec_cluster <- max.col(-other_mat, ties.method = "first")
+
+sec_dist <- other_mat[cbind(seq_len(nrow(p)), sec_cluster)]
+
+p[, `:=`(dist_ratio = own_dist/sec_dist, neighbor_cluster = sec_cluster, is_blurry = silhouette < 0.1)]
+
+budget_default <- 2000
+
+top_n_default <- 100L
+
+sub <- copy(p[rent <= budget_default])
+
+sub[, `:=`(s_bal = (quiet + reports + rail)/3, s_quiet = 0.7 * quiet + 0.15 * reports + 0.15 * rail, s_safe = 0.15 * 
+    quiet + 0.7 * reports + 0.15 * rail, s_rail = 0.15 * quiet + 0.15 * reports + 0.7 * rail)]
+
+base_ids <- sub[order(-s_bal, GEOID)][1:top_n_default, GEOID]
+
+scen_cols <- c("s_quiet", "s_safe", "s_rail")
+
+scen_labels <- c("Less Nighttime Noise", "Fewer NYPD Reports", "Closer to Station")
+
+turn_rows <- lapply(seq_along(scen_cols), function(i) {
+    cur_ids <- sub[order(-get(scen_cols[i]), GEOID)][1:top_n_default, GEOID]
+    data.table(scenario = scen_labels[i], retained = length(intersect(base_ids, cur_ids)), entered = length(setdiff(cur_ids, 
+        base_ids)), exited = length(setdiff(base_ids, cur_ids)))
+})
+
+turn_dt <- rbindlist(turn_rows)
+
+turnover_fig <- plotly::plot_ly()
+
+turnover_fig <- plotly::add_bars(turnover_fig, x = turn_dt$scenario, y = turn_dt$retained, name = "Retained (Core)", 
+    marker = list(color = teal), hovertemplate = "%{x}<br>Retained: %{y} tracts<extra></extra>")
+
+turnover_fig <- plotly::add_bars(turnover_fig, x = turn_dt$scenario, y = turn_dt$entered, name = "Newly Entering", 
+    marker = list(color = navy), hovertemplate = "%{x}<br>Newly Entering: %{y} tracts<extra></extra>")
+
+turnover_fig <- plotly::add_bars(turnover_fig, x = turn_dt$scenario, y = turn_dt$exited, name = "Exiting Balanced", 
+    marker = list(color = clay), hovertemplate = "%{x}<br>Exiting Balanced: %{y} tracts<extra></extra>")
+
+turnover_fig <- finish(turnover_fig, "e-turnover", "", "Number of candidate tracts", TRUE, bottom = 78, barmode = "group", 
+    x_options = list(categoryorder = "array", categoryarray = scen_labels, tickangle = -10))
+
+turnover_fig
+})
 ```
 
 :::
@@ -607,7 +2777,188 @@ charts[[5]][[7]]
 ::: {.nyc-viz}
 
 ```{r chart-5-8}
-charts[[5]][[8]]
+local({
+d <- nyc
+
+p <- copy(d$profile)
+
+p[, `:=`(group, factor(profile_names[cluster], levels = profile_names))]
+
+groups <- setNames(cluster_colors, profile_names)
+
+detail_tip <- paste0(p$label, "<br>", p$group, "<br>", show_rent(p$rent), " gross rent | ", show_n(p$station_m), 
+    " m to rail")
+
+detail_pop <- paste0("<strong>", htmltools::htmlEscape(p$label), "</strong><br>", "GEOID: ", p$GEOID, " | NTA: ", 
+    htmltools::htmlEscape(p$NTA), "<br>", "<strong>", p$group, "</strong><br>", "Median gross rent: ", show_rent(p$rent), 
+    "<br>", "Nighttime noise: ", sprintf("%.1f", p$night_rate), " / 1,000<br>", "NYPD complaints: ", sprintf("%.1f", 
+        p$nypd_rate), " / 1,000<br>", "Nearest rail: ", show_n(p$station_m), " m (", htmltools::htmlEscape(p$station_name), 
+    ")")
+
+shapes <- d$shapes
+
+idx <- match(shapes$geoid, p$GEOID)
+
+shapes$group_label <- ifelse(is.na(idx), "Excluded", as.character(p$group[idx]))
+
+shapes$tip_html <- ifelse(is.na(idx), paste0(d$tr$label[match(shapes$geoid, d$tr$GEOID)], " - missing or excluded"), 
+    detail_tip[idx])
+
+shapes$pop_html <- ifelse(is.na(idx), paste0("<strong>", htmltools::htmlEscape(d$tr$label[match(shapes$geoid, d$tr$GEOID)]), 
+    "</strong><br>Excluded from joint profile sample (&lt;500 residents or missing rent)."), detail_pop[idx])
+
+map <- leaflet::leaflet(shapes, options = leaflet::leafletOptions(preferCanvas = TRUE, zoomSnap = 0.25), height = 344)
+
+bg <- shapes[shapes$group_label == "Excluded", ]
+
+if (nrow(bg) > 0L) {
+    bg_tips <- lapply(bg$tip_html, htmltools::HTML)
+    map <- leaflet::addPolygons(map, data = bg, layerId = bg$geoid, group = "Excluded tracts", fillColor = "#E4E8E5", 
+        fillOpacity = 0.65, color = "#FFFFFF", weight = 0.5, label = bg_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = bg$pop_html)
+}
+
+for (gname in profile_names) {
+    sub_sf <- shapes[shapes$group_label == gname, ]
+    if (nrow(sub_sf) == 0L) 
+        next
+    sub_tips <- lapply(strsplit(sub_sf$tip_html, "<br>", fixed = TRUE), function(lines) {
+        htmltools::HTML(paste(htmltools::htmlEscape(lines), collapse = "<br>"))
+    })
+    map <- leaflet::addPolygons(map, data = sub_sf, layerId = sub_sf$geoid, group = gname, fillColor = groups[[gname]], 
+        fillOpacity = 0.9, color = "#FFFFFF", weight = 0.6, label = sub_tips, labelOptions = leaflet::labelOptions(direction = "auto", 
+            className = "nyc-tooltip"), popup = sub_sf$pop_html, highlightOptions = leaflet::highlightOptions(color = navy, 
+            weight = 2.2, bringToFront = TRUE))
+}
+
+boro_mix <- p[, .N, by = .(borough, group)]
+
+boro_mix[, `:=`(share, N/sum(N)), by = borough]
+
+boro_fig <- plotly::plot_ly()
+
+for (gname in profile_names) {
+    sub <- boro_mix[group == gname][match(borough_order, borough)]
+    sub[is.na(N), `:=`(N = 0L, share = 0)]
+    boro_fig <- plotly::add_bars(boro_fig, x = borough_order, y = sub$share, name = gname, marker = list(color = groups[[gname]]), 
+        customdata = show_n(sub$N), hovertemplate = "%{x}<br>%{y:.1%} (%{customdata} tracts)<extra>%{fullData.name}</extra>")
+}
+
+feature <- with(p, cbind(pmin(rent, 3500), log1p(night_rate), log1p(nypd_rate), log1p(station_m), log1p(density)))
+
+colnames(feature) <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+z <- scale(feature)
+
+pca_fit <- prcomp(z, center = FALSE, scale. = FALSE)
+
+loadings <- pca_fit$rotation[, 1:2, drop = FALSE]
+
+arrow_scale <- 4.5
+
+short_load <- c("Rent", "Night noise", "NYPD", "Rail dist.", "Density")
+
+label_nudge <- list(c(-0.35, 0.35), c(0.45, -0.35), c(0.55, 0.25), c(0.45, 0.3), c(-0.45, -0.35))
+
+biplot_annots <- list()
+
+for (i in seq_len(nrow(loadings))) {
+    lx <- loadings[i, 1] * arrow_scale
+    ly <- loadings[i, 2] * arrow_scale
+    biplot_annots[[length(biplot_annots) + 1L]] <- list(x = lx, y = ly, ax = 0, ay = 0, xref = "x", yref = "y", 
+        axref = "x", ayref = "y", text = "", showarrow = TRUE, arrowhead = 2, arrowsize = 1, arrowwidth = 1.8, 
+        arrowcolor = "#173743")
+    biplot_annots[[length(biplot_annots) + 1L]] <- list(x = lx + label_nudge[[i]][1], y = ly + label_nudge[[i]][2], 
+        xref = "x", yref = "y", showarrow = FALSE, text = paste0("<b>", short_load[i], "</b>"), font = list(size = 10, 
+            color = "#173743"), bgcolor = "rgba(255,255,255,0.86)", bordercolor = "rgba(23,55,67,0.22)", borderwidth = 1, 
+        borderpad = 2)
+}
+
+med_tbl <- p[, .(rent = median(as.numeric(rent)), night = median(night_rate), nypd = median(nypd_rate), rail = median(station_m), 
+    dens = median(density)), by = cluster][order(cluster)]
+
+short_feats <- c("Gross rent", "Night noise", "NYPD reports", "Rail distance", "Pop. density")
+
+raw_strings <- list(show_dollar(med_tbl$rent), sprintf("%.1f / 1k", med_tbl$night), sprintf("%.1f / 1k", med_tbl$nypd), 
+    paste0(show_n(med_tbl$rail), " m"), paste0(show_n(med_tbl$dens), " / km2"))
+
+centers_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    z_vals <- as.numeric(d$centers[k, ])
+    raw_k <- vapply(raw_strings, function(v) v[k], character(1))
+    centers_fig <- plotly::add_trace(centers_fig, type = "scatter", mode = "lines+markers", x = short_feats, y = z_vals, 
+        name = profile_names[k], line = list(color = cluster_colors[k], width = 2.6), marker = list(color = cluster_colors[k], 
+            size = 8), customdata = raw_k, hovertemplate = paste0("<b>%{fullData.name}</b><br>", "%{x}: %{y:+.2f} SD<br>", 
+            "Cluster median: %{customdata}<extra></extra>"))
+}
+
+fit_fig <- plotly::plot_ly()
+
+for (k in 1:4) {
+    gname <- profile_names[k]
+    s <- p[cluster == k, silhouette]
+    fit_fig <- plotly::add_boxplot(fit_fig, x = rep(gname, length(s)), y = s, name = gname, showlegend = FALSE, 
+        marker = list(color = cluster_colors[k], size = 4), line = list(color = cluster_colors[k]), boxpoints = "outliers", 
+        fillcolor = grDevices::adjustcolor(cluster_colors[k], 0.25))
+}
+
+dist_mat <- sapply(1:4, function(k) {
+    ctr <- d$centers[k, ]
+    sqrt(rowSums(sweep(z, 2L, ctr, "-")^2))
+})
+
+own_dist <- dist_mat[cbind(seq_len(nrow(p)), p$cluster)]
+
+other_mat <- dist_mat
+
+other_mat[cbind(seq_len(nrow(p)), p$cluster)] <- Inf
+
+sec_cluster <- max.col(-other_mat, ties.method = "first")
+
+sec_dist <- other_mat[cbind(seq_len(nrow(p)), sec_cluster)]
+
+p[, `:=`(dist_ratio = own_dist/sec_dist, neighbor_cluster = sec_cluster, is_blurry = silhouette < 0.1)]
+
+budget_default <- 2000
+
+top_n_default <- 100L
+
+sub <- copy(p[rent <= budget_default])
+
+sub[, `:=`(s_bal = (quiet + reports + rail)/3, s_quiet = 0.7 * quiet + 0.15 * reports + 0.15 * rail, s_safe = 0.15 * 
+    quiet + 0.7 * reports + 0.15 * rail, s_rail = 0.15 * quiet + 0.15 * reports + 0.7 * rail)]
+
+all_scen_cols <- c("s_bal", "s_quiet", "s_safe", "s_rail")
+
+all_scen_labels <- c("Balanced", "Less Nighttime Noise", "Fewer NYPD Reports", "Closer to Station")
+
+shift_list <- lapply(seq_along(all_scen_cols), function(i) {
+    pool <- sub[order(-get(all_scen_cols[i]), GEOID)][1:top_n_default]
+    cnt <- pool[, .(n = .N, med_rent = median(as.numeric(rent)), med_night = median(night_rate), med_nypd = median(nypd_rate), 
+        med_rail = median(station_m)), by = borough]
+    cnt[, `:=`(scenario, all_scen_labels[i])]
+    cnt
+})
+
+shift_dt <- rbindlist(shift_list)
+
+boro_shift_fig <- plotly::plot_ly()
+
+for (b in borough_order) {
+    b_sub <- shift_dt[borough == b][match(all_scen_labels, scenario)]
+    b_sub[is.na(n), `:=`(n, 0L)]
+    tip_txt <- ifelse(b_sub$n == 0L, paste0(b, ": 0 tracts"), sprintf("%s: %d tracts<br>Med rent: %s | Night: %.1f/1k<br>NYPD: %.1f/1k | Rail: %s m", 
+        b, b_sub$n, show_dollar(b_sub$med_rent), b_sub$med_night, b_sub$med_nypd, show_n(b_sub$med_rail)))
+    boro_shift_fig <- plotly::add_bars(boro_shift_fig, x = all_scen_labels, y = b_sub$n, name = b, marker = list(color = boro_colors[[b]]), 
+        customdata = tip_txt, hovertemplate = "%{customdata}<extra></extra>")
+}
+
+boro_shift_fig <- finish(boro_shift_fig, "e-boro-shift", "", "Shortlist tracts by borough", TRUE, bottom = 78, 
+    barmode = "stack", x_options = list(categoryorder = "array", categoryarray = all_scen_labels, tickangle = -10))
+
+boro_shift_fig
+})
 ```
 
 :::
@@ -620,7 +2971,36 @@ Row
 
 
 ```{r e-turnover-table}
-turnover_explorer_table(nyc, budget_cap = 2000, top_n = 100L)
+local({
+d <- nyc
+budget_cap <- 2000
+top_n <- 100L
+sub <- copy(d$profile[rent <= budget_cap])
+
+sub[, `:=`(s_bal = (quiet + reports + rail)/3, s_quiet = 0.7 * quiet + 0.15 * reports + 0.15 * rail, s_safe = 0.15 * 
+    quiet + 0.7 * reports + 0.15 * rail, s_rail = 0.15 * quiet + 0.15 * reports + 0.7 * rail)]
+
+sub[order(-s_bal, GEOID), `:=`(rk_bal, .I)]
+
+sub[order(-s_quiet, GEOID), `:=`(rk_quiet, .I)]
+
+sub[order(-s_safe, GEOID), `:=`(rk_safe, .I)]
+
+sub[order(-s_rail, GEOID), `:=`(rk_rail, .I)]
+
+sub[, `:=`(in_bal = rk_bal <= top_n, in_quiet = rk_quiet <= top_n, in_safe = rk_safe <= top_n, in_rail = rk_rail <= 
+    top_n)]
+
+tbl <- sub[in_bal | in_quiet | in_safe | in_rail, .(Tract = label, Borough = borough, Profile = paste0("P", cluster), 
+    `Rent ($)` = rent, `Night (/1k)` = round(night_rate, 1), `NYPD (/1k)` = round(nypd_rate, 1), `Rail (m)` = round(station_m, 
+        0), `Bal. Rank` = rk_bal, `Quiet Rank` = rk_quiet, `Safety Rank` = rk_safe, `Rail Rank` = rk_rail, Status = fifelse(in_bal & 
+        in_quiet & in_safe & in_rail, "Core (All 4)", fifelse(in_bal & (in_quiet | in_safe | in_rail), "Retained (Partial)", 
+        fifelse(in_bal, "Exits Balanced", paste0("Enters: ", trimws(paste0(fifelse(in_quiet, "Quiet ", ""), fifelse(in_safe, 
+            "Safety ", ""), fifelse(in_rail, "Rail", ""))))))))][order(`Bal. Rank`)]
+
+DT::datatable(tbl, rownames = FALSE, filter = "top", class = "compact stripe hover nyc-dt", options = list(pageLength = 10, 
+    lengthMenu = c(10, 25, 50), scrollX = TRUE, autoWidth = FALSE))
+})
 ```
 
 ```{r interactivity, results='asis'}
@@ -630,13 +3010,12 @@ hour_data <- setNames(lapply(types, function(x) {
   list(rate = matrix(t$rate, nrow = 7L, byrow = TRUE),
        counts = matrix(t$calls, nrow = 7L, byrow = TRUE))
 }), types)
-weights <- calendar[, .N, by = weekday][match(1:7, weekday), N]
+weights <- b_weekday_counts
 sensitivity <- nyc$profile[, .(GEOID, label, borough, cost, quiet, reports, rail, rent, night_rate, nypd_rate, station_m)]
 link_labels <- nyc$profile[, .(label, GEOID, quad, cluster)]
 boro_med_map <- setNames(as.list(boro_rent$median_rent), boro_rent$borough)
-b_link_data <- copy(nyc$tr[is.finite(night_rate), .(GEOID, label, borough, population, night_count, night_rate)])
-b_link_data[, borough_share := night_count / sum(night_count), by = borough]
-payload <- jsonlite::toJSON(list(noise = hour_data, days = weights,
+b_link_data <- copy(b_tracts[, .(GEOID, label, borough, population, night_count, night_rate, borough_share)])
+payload <- jsonlite::toJSON(list(noise = hour_data, days = weights, bBoroughComparison = b_borough_comparison,
                                  bNoiseProfiles = b_profiles, bBubbleLabels = noise_bubble_labels(b_profiles), bNoiseTracts = b_link_data,
                                  bNoiseColors = as.list(noise_colors), profiles = sensitivity,
                                  links = link_labels, colors = as.list(boro_colors),

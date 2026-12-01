@@ -1,0 +1,2 @@
+4 slides; original green template; 4 native charts plus native editable vector map and boxplot; three tasks covered; design/R rows and Main Script/Chinese/Backup notes on all slides. Data checked against current time and tract tables. New text does not overlap key-point bars or title rules. All four rendered slides visually reviewed.
+Cloud Page: page_450885fc9434819180be07fdedda3b76

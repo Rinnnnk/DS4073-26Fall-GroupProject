@@ -1,0 +1,107 @@
+[
+  {
+    "slide": 1,
+    "source": "B1_Night_Map.png",
+    "pixel_size": [
+      1116,
+      690
+    ],
+    "shape_emu": [
+      5238750,
+      3239012
+    ],
+    "ratio_error_pct": 2.9877689211588176e-06,
+    "crop": {},
+    "xfrm_flags": {}
+  },
+  {
+    "slide": 1,
+    "source": "B1_Boxplot.png",
+    "pixel_size": [
+      1116,
+      690
+    ],
+    "shape_emu": [
+      5314950,
+      3286125
+    ],
+    "ratio_error_pct": 0.0,
+    "crop": {},
+    "xfrm_flags": {}
+  },
+  {
+    "slide": 2,
+    "source": "B1_Bubble.png",
+    "pixel_size": [
+      1516,
+      690
+    ],
+    "shape_emu": [
+      7638498,
+      3476625
+    ],
+    "ratio_error_pct": 2.2767963958614246e-06,
+    "crop": {},
+    "xfrm_flags": {}
+  },
+  {
+    "slide": 3,
+    "source": "B2_Commercial_Heatmap.png",
+    "pixel_size": [
+      1116,
+      690
+    ],
+    "shape_emu": [
+      5238750,
+      3239012
+    ],
+    "ratio_error_pct": 2.9877689211588176e-06,
+    "crop": {},
+    "xfrm_flags": {}
+  },
+  {
+    "slide": 3,
+    "source": "B2_Commercial_Hourly.png",
+    "pixel_size": [
+      1116,
+      690
+    ],
+    "shape_emu": [
+      5314950,
+      3286125
+    ],
+    "ratio_error_pct": 0.0,
+    "crop": {},
+    "xfrm_flags": {}
+  },
+  {
+    "slide": 4,
+    "source": "B3_Monthly_Volume.png",
+    "pixel_size": [
+      1116,
+      690
+    ],
+    "shape_emu": [
+      5238750,
+      3239012
+    ],
+    "ratio_error_pct": 2.9877689211588176e-06,
+    "crop": {},
+    "xfrm_flags": {}
+  },
+  {
+    "slide": 4,
+    "source": "B3_Monthly_Night_Share.png",
+    "pixel_size": [
+      1116,
+      690
+    ],
+    "shape_emu": [
+      5314950,
+      3286125
+    ],
+    "ratio_error_pct": 0.0,
+    "crop": {},
+    "xfrm_flags": {}
+  }
+]

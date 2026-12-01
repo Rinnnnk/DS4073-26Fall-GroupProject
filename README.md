@@ -4,11 +4,17 @@ A Census Tract Analysis of Rent, Noise Complaints, Police Reports, and Rail Acce
 
 DS4073 Group 6 的协作起点。研究问题是，在纽约市同一个行政区内，租金相近的普查区在夜间噪音举报率、NYPD 报案率和到最近车站的直线距离上会相差多少，以及不同偏好会怎样改变候选名单。
 
-下载仓库后在浏览器打开 [Dashboard.html](Dashboard.html)。它包含五页、15 个任务、37 张图和 1 个交互候选表，地图和交互可离线运行。在 GitHub 网页打开 HTML 文件时，可以用 Download raw file 下载后在本地查看。
+下载仓库后在浏览器打开 [Dashboard.html](Dashboard.html)。它包含五页、15 个任务、38 个图表组件和 1 个交互候选表，地图和交互可离线运行。在 GitHub 网页打开 HTML 文件时，可以用 Download raw file 下载后在本地查看。
 
-2026-11-30：A–E 最新可用版本已整合，导航采用“姓名 · 学号”；各页图数依次为7、8、8、6、8，E另附一个可搜索的候选表。网页统一为标题、短副标题和必要交互控件。版本来源和整合范围见 [整合记录](INTEGRATION_NOTES.md)。
+2026-11-30：A–E 最新可用版本已整合，导航采用“姓名 · 学号”；各页图表组件数依次为7、9、8、6、8，E另附一个可搜索的候选表。网页统一为标题、短副标题和必要交互控件。版本来源和整合范围见 [整合记录](INTEGRATION_NOTES.md)。
 
 D已接入`f3a0e7d`最新六图：租金门槛扩展为$25–$250十档扫描，并显示配对数量、代表配对尾部和逐小时差距。其余四页保持既有最终版本。
+
+2026-12-01：已按老师提供的Lab 10模板修改，采用相同的flexdashboard输出、rows、fill、social及嵌入源码配置。多行成员页在fill框架内部滚动以保持图表可读。右上角Source Code可查看或下载包含完整R绘图代码的Rmd。原始模板及迁移说明见[模板对照](LAB10_MIGRATION.md)。
+
+2026-12-01 B3补充：新增五区8–9月双面板哑铃图，左侧夜间占比、右侧夜间日均举报。包含/排除042000切换只作用于新增比较图，坐标范围保持固定；悬停显示原始件数和月长。PPT保持原版，Dashboard现有B9个组件，其中新增组件含两个指标面板。
+
+2026-12-01 B代码清理：删除未输出的重复图表，九个绘图块仅保留各自所需代码；数据准备在Rmd内复用，图表与交互保持原样。
 
 [当前版本与可深化方向](VERSION.md)
 
@@ -24,7 +30,7 @@ D已接入`f3a0e7d`最新六图：租金门槛扩展为$25–$250十档扫描，
 
 每行最多两张图，各任务第三张另起一行。
 
-各模块的 `visualizations.R` 由 `Dashboard.Rmd` 加载。改自己模块的图时，从该目录的 R 文件入手。修改标题、图注和布局时编辑 `Dashboard.Rmd` 对应页面。共享分析在 `scripts/analysis.R`，通用图表函数在 `scripts/widgets.R`，页面联动在 `scripts/dashboard.js`。修改后从仓库根目录重新渲染并检查。
+正式提交入口为 `Dashboard.Rmd`。按照老师要求，数据读取、分析辅助函数、38张图和候选表的绘图代码已完整写入该Rmd；各图在对应的R代码块中生成，不再调用外部R绘图脚本。修改正式图表时直接编辑Rmd中对应成员的代码块。`module_A`至`module_E`及`scripts/*.R`保留作开发参考和数据准备工具，修改这些参考绘图脚本不会自动改变正式Dashboard。交互仍使用共享JavaScript及A模块的浏览器辅助脚本，均随渲染嵌入HTML。
 
 C 部分的八张 Dashboard 图及分析口径见 [module_C](module_C/README.md)。
 
@@ -66,3 +72,7 @@ rmarkdown::render("Dashboard.Rmd")
 - The rent versus night-reporting quadrant uses the separate sample medians. The paired example uses uncensored rents within $100 in one borough and illustrates the largest eligible contrast. The dashboard recomputes Spearman's rho and the share above both sample medians after excluding top-coded rent, tracts above the full profile sample's 99th percentile for either report rate, and both together.
 - The exploratory four-group model standardizes capped rent and log-transformed event rates, distance and density. The dashboard compares mean silhouette widths at K = 2–5 with seed 4073, 25 starts and a 100-iteration limit. Four-group fits on the filtered samples are re-standardized and compared with the baseline using the adjusted Rand index on retained tracts. PCA is a projection of the model inputs.
 - Preference sliders combine four favorable percentiles for the common eligible sample. Weights normalize to 100%. Equal weights apply if every slider is zero. Ranks change with the scenario and ties sort by GEOID.
+
+## 最终交付检查（2026-12-01）
+
+A–E 共217个原有交互对照场景通过；重新渲染Rmd后的39个图表及表格对象与当前HTML一致。B新增哑铃图两种情景的40个端点已核对，E的搜索、列筛选、数值范围、排序及分页已验证。最终导航姓名为Xu Weiye。详细记录见[integration_preview/20261201-final-release/最终检查结果.txt](integration_preview/20261201-final-release/最终检查结果.txt)。本压缩包为本地最新交付版，不代表GitHub远端已同步。

@@ -1,6 +1,6 @@
 # E · Analysis and presentation notes
 
-Author: Weiye Xu · 2430026242. Based on the 2026-11-30 submission (`7b2511a`).
+Author: Xu Weiye · 2430026242. Based on the 2026-11-30 submission (`7b2511a`).
 
 ## E1 · Spatial and multivariate profiles
 

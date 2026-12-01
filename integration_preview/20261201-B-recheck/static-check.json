@@ -1,0 +1,25 @@
+{
+  "baseline": "before-B-code-cleanup",
+  "B_widgets": [
+    "b-noise-mix",
+    "b-noise-bubble",
+    "b-noise-tract-box",
+    "b-noise-map",
+    "b-noise-clock",
+    "b-noise-hour",
+    "b-noise-month",
+    "b-noise-night",
+    "b-noise-borough-change"
+  ],
+  "changed_B_data_layout_config_hooks_sizing": [],
+  "unchanged_B_payload_keys": [
+    "noise",
+    "days",
+    "bBoroughComparison",
+    "bNoiseProfiles",
+    "bBubbleLabels",
+    "bNoiseTracts",
+    "bNoiseColors"
+  ],
+  "embedded_source_matches_Rmd": true
+}

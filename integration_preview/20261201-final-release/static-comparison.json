@@ -1,0 +1,19 @@
+{
+  "baseline": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/Integration_Backups/20261201-lab10-template/Dashboard.html",
+  "current": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/Dashboard.html",
+  "baseline_objects": 38,
+  "current_objects": 39,
+  "changed_existing_objects": [],
+  "added_objects": [
+    "b-noise-borough-change"
+  ],
+  "removed_objects": [],
+  "changed_existing_payload_keys": [],
+  "new_payload_keys": [
+    "bBoroughComparison"
+  ],
+  "removed_or_modified_existing_controls": [],
+  "original_controls": 15,
+  "current_controls": 16,
+  "current_sha256": "9b3385b1e1dc611b1e67998a44446cefa78e6207ae50a433eeac9fa08a3518a9"
+}

@@ -1,0 +1,12 @@
+Group 6 — NYC Rental Trade-offs — 最终完整交付版（2026-12-01）
+
+1. 请完整解压，不要直接在压缩包中运行。
+2. 离线查看：用浏览器打开 Dashboard.html。
+3. 重新生图：在项目根目录用RStudio打开Dashboard.Rmd，安装README列出的依赖后Knit，或执行rmarkdown::render("Dashboard.Rmd")。RStudio附带Pandoc。
+4. 正式图表代码及分析辅助函数在Dashboard.Rmd中。module_A至module_E和scripts中的R文件保留为开发参考/数据准备工具；部分浏览器交互脚本仍由Rmd读取并嵌入HTML。
+5. data/为已处理输入；raw-events/和source/为完整输入快照，按README可以重建data/。
+6. template_reference/保存老师Lab10模板；LAB10_MIGRATION.md说明迁移。
+7. integration_preview/20261201-final-release/最终检查结果.txt为最终检查记录。该目录和较早检查目录是验证材料，不是运行依赖。重复生成的测试HTML已从交付包排除。
+8. B新增哑铃图包含全数据/排除042000切换；本轮未改PPT。Dashboard可有更多图，presentation按老师要求每人选6–8张重要图。
+9. E姓名顺序已改为Xu Weiye。此ZIP是本地最新版，本轮未同步GitHub。
+10. FILE_MANIFEST_SHA256.json列出包内每个文件的SHA256（不含清单自身）。

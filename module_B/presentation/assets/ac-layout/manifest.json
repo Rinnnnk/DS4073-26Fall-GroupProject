@@ -1,0 +1,43 @@
+{
+  "source": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/Dashboard.html",
+  "method": "Direct browser element screenshots; responsive viewport only, no data, style, axis or trace edits",
+  "figures": [
+    {
+      "id": "b-noise-map",
+      "file": "B1_Night_Map_Wide.png",
+      "viewport": 2200,
+      "bounds": {
+        "x": 1119,
+        "y": 669.40625,
+        "width": 1058,
+        "height": 344
+      },
+      "state": "Default Dashboard, all boroughs and categories"
+    },
+    {
+      "id": "b-noise-bubble",
+      "file": "B1_Bubble_Wide.png",
+      "viewport": 2200,
+      "bounds": {
+        "x": 1119,
+        "y": 177.5625,
+        "width": 1058,
+        "height": 344
+      },
+      "state": "Default Dashboard, all boroughs and categories"
+    },
+    {
+      "id": "b-noise-mix",
+      "file": "B1_Category_Mix.png",
+      "viewport": 1200,
+      "bounds": {
+        "x": 23,
+        "y": 141.5625,
+        "width": 558,
+        "height": 344
+      },
+      "state": "Default Dashboard, all boroughs and categories"
+    }
+  ],
+  "errors": []
+}

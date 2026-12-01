@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-01",
+  "version": "v0.4.0",
+  "template": "template_reference/lab10/Dashboard.Rmd",
+  "template_options": [
+    "flexdashboard::flex_dashboard",
+    "orientation: rows",
+    "vertical_layout: fill",
+    "social: wechat/menu",
+    "source_code: embed"
+  ],
+  "external_R_source_calls": 0,
+  "plot_blocks": 37,
+  "table_blocks": 1,
+  "plot_counts": {
+    "housing": 7,
+    "noise": 8,
+    "safety": 8,
+    "tradeoffs": 6,
+    "profiles": 8
+  },
+  "identical_data_objects": 38,
+  "changed_data_objects": [],
+  "embedded_source_matches_Rmd": true,
+  "interactive_checks": {
+    "A_budget_and_tract": "passed",
+    "B_filter_month_and_tract": "passed",
+    "C_borough_focus": "passed",
+    "D_six_charts_and_map_link": "passed",
+    "E_map_PCA_layers": "passed",
+    "E_twelve_R_reconciled_scenarios": "passed",
+    "E_fixed_table_search": "passed",
+    "unique_ids": "passed",
+    "navbar_1280": "passed"
+  },
+  "page_errors": [],
+  "html_sha256": "0adb4204aac68e3126523909a8075091682bcb67efd0b664df95a0f4a4a68524",
+  "pushed": false
+}

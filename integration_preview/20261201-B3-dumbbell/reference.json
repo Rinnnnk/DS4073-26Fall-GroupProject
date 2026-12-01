@@ -1,0 +1,186 @@
+{
+  "full": [
+    {
+      "borough": "Bronx",
+      "month": 8,
+      "calls": 16968,
+      "night": 8501,
+      "days": 31,
+      "share": 0.501001885902876,
+      "daily": 274.22580645161293
+    },
+    {
+      "borough": "Bronx",
+      "month": 9,
+      "calls": 31054,
+      "night": 12935,
+      "days": 30,
+      "share": 0.4165324917884974,
+      "daily": 431.16666666666669
+    },
+    {
+      "borough": "Brooklyn",
+      "month": 8,
+      "calls": 17341,
+      "night": 8628,
+      "days": 31,
+      "share": 0.4975491609480422,
+      "daily": 278.32258064516128
+    },
+    {
+      "borough": "Brooklyn",
+      "month": 9,
+      "calls": 20839,
+      "night": 10456,
+      "days": 30,
+      "share": 0.5017515235855847,
+      "daily": 348.53333333333336
+    },
+    {
+      "borough": "Manhattan",
+      "month": 8,
+      "calls": 15362,
+      "night": 7633,
+      "days": 31,
+      "share": 0.4968754068480666,
+      "daily": 246.2258064516129
+    },
+    {
+      "borough": "Manhattan",
+      "month": 9,
+      "calls": 18966,
+      "night": 8895,
+      "days": 30,
+      "share": 0.4689971527997469,
+      "daily": 296.5
+    },
+    {
+      "borough": "Queens",
+      "month": 8,
+      "calls": 12235,
+      "night": 5738,
+      "days": 31,
+      "share": 0.4689824274621986,
+      "daily": 185.09677419354838
+    },
+    {
+      "borough": "Queens",
+      "month": 9,
+      "calls": 15302,
+      "night": 7148,
+      "days": 30,
+      "share": 0.4671284799372631,
+      "daily": 238.26666666666668
+    },
+    {
+      "borough": "Staten Island",
+      "month": 8,
+      "calls": 1486,
+      "night": 696,
+      "days": 31,
+      "share": 0.468371467025572,
+      "daily": 22.451612903225808
+    },
+    {
+      "borough": "Staten Island",
+      "month": 9,
+      "calls": 1800,
+      "night": 780,
+      "days": 30,
+      "share": 0.4333333333333333,
+      "daily": 26
+    }
+  ],
+  "excluded": [
+    {
+      "borough": "Bronx",
+      "month": 8,
+      "calls": 15172,
+      "night": 7699,
+      "days": 31,
+      "share": 0.5074479303981018,
+      "daily": 248.35483870967741
+    },
+    {
+      "borough": "Bronx",
+      "month": 9,
+      "calls": 15117,
+      "night": 7238,
+      "days": 30,
+      "share": 0.478798703446451,
+      "daily": 241.26666666666668
+    },
+    {
+      "borough": "Brooklyn",
+      "month": 8,
+      "calls": 17341,
+      "night": 8628,
+      "days": 31,
+      "share": 0.4975491609480422,
+      "daily": 278.32258064516128
+    },
+    {
+      "borough": "Brooklyn",
+      "month": 9,
+      "calls": 20839,
+      "night": 10456,
+      "days": 30,
+      "share": 0.5017515235855847,
+      "daily": 348.53333333333336
+    },
+    {
+      "borough": "Manhattan",
+      "month": 8,
+      "calls": 15362,
+      "night": 7633,
+      "days": 31,
+      "share": 0.4968754068480666,
+      "daily": 246.2258064516129
+    },
+    {
+      "borough": "Manhattan",
+      "month": 9,
+      "calls": 18966,
+      "night": 8895,
+      "days": 30,
+      "share": 0.4689971527997469,
+      "daily": 296.5
+    },
+    {
+      "borough": "Queens",
+      "month": 8,
+      "calls": 12235,
+      "night": 5738,
+      "days": 31,
+      "share": 0.4689824274621986,
+      "daily": 185.09677419354838
+    },
+    {
+      "borough": "Queens",
+      "month": 9,
+      "calls": 15302,
+      "night": 7148,
+      "days": 30,
+      "share": 0.4671284799372631,
+      "daily": 238.26666666666668
+    },
+    {
+      "borough": "Staten Island",
+      "month": 8,
+      "calls": 1486,
+      "night": 696,
+      "days": 31,
+      "share": 0.468371467025572,
+      "daily": 22.451612903225808
+    },
+    {
+      "borough": "Staten Island",
+      "month": 9,
+      "calls": 1800,
+      "night": 780,
+      "days": 30,
+      "share": 0.4333333333333333,
+      "daily": 26
+    }
+  ]
+}

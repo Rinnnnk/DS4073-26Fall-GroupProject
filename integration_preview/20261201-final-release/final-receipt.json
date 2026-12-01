@@ -1,0 +1,84 @@
+{
+  "date": "2026-12-01",
+  "members": {
+    "A": "Wang Taohan · 2430026200",
+    "B": "Wang Tenghan · 2430026201",
+    "C": "Zhang Jingchen · 2430026269",
+    "D": "Wen Wing Hang · 2430026216",
+    "E": "Xu Weiye · 2430026242"
+  },
+  "plot_counts": {
+    "A": 7,
+    "B": 9,
+    "C": 8,
+    "D": 6,
+    "E": 8
+  },
+  "interactive_tables": 1,
+  "html_sha256": "9b3385b1e1dc611b1e67998a44446cefa78e6207ae50a433eeac9fa08a3518a9",
+  "static": {
+    "baseline": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/Integration_Backups/20261201-lab10-template/Dashboard.html",
+    "current": "/Users/wangtenghan/Desktop/大三上/Introduction to Data Visualisation/Project/DS4073-26Fall-GroupProject/Dashboard.html",
+    "baseline_objects": 38,
+    "current_objects": 39,
+    "changed_existing_objects": [],
+    "added_objects": [
+      "b-noise-borough-change"
+    ],
+    "removed_objects": [],
+    "changed_existing_payload_keys": [],
+    "new_payload_keys": [
+      "bBoroughComparison"
+    ],
+    "removed_or_modified_existing_controls": [],
+    "original_controls": 15,
+    "current_controls": 16,
+    "current_sha256": "9b3385b1e1dc611b1e67998a44446cefa78e6207ae50a433eeac9fa08a3518a9"
+  },
+  "behavior": {
+    "common_behavioral_cases": 217,
+    "differences": [],
+    "all_same": true,
+    "baselineErrors": [],
+    "currentErrors": []
+  },
+  "fresh_rebuild": {
+    "fresh_Rmd_rebuild_succeeded": true,
+    "objects": 39,
+    "changed": []
+  },
+  "new_B_comparison": {
+    "raw_request_reference": "August and September snapshots, remapped against original tract boundaries",
+    "scenarios": 2,
+    "endpoint_values_checked": 40,
+    "fixed_axes": true,
+    "other_B3_charts_unchanged_on_toggle": true,
+    "repeated_toggle_passed": true
+  },
+  "D_numeric": {
+    "ten_windows_matched_R": true,
+    "hour_curves_matched_R": true,
+    "peak_hour": 21,
+    "peak_annotations": 1,
+    "rank_shapes": 2,
+    "quantile_rugs": [
+      320,
+      340
+    ]
+  },
+  "extra_UI": {
+    "table_column_filter_Brooklyn_rows": 135,
+    "column_filter_reset_rows": 216,
+    "numeric_range_drag": {
+      "rows": 212,
+      "minRent": 1149,
+      "maxRent": 1998
+    },
+    "Source_Code_popup_matches_full_Rmd": true,
+    "popup_close": true,
+    "pageErrors": []
+  },
+  "page_errors": [],
+  "PPT_modified": false,
+  "pushed_to_GitHub_this_turn": false
+}

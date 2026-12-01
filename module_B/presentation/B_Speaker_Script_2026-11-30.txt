@@ -1,0 +1,83 @@
+B 部分最终讲稿与展示提示（2026-11-30）
+Wang Tenghan · 2430026201
+对应四页绿色精简版；不增加封面或附录。
+
+使用说明：只朗读各页 MAIN SCRIPT 的英文段落。中文对照、设计补充和问答材料用于准备，不要全部念。英文正文约279词；按每分钟110–120词估算约140–152秒，再预留停顿、转场及一次约5秒交互。请实际计时，目标2:40–2:55，3分钟内结束。
+
+三个任务：B1空间集中与分布；B2类别的星期—小时节律；B3月度数量、份额和排除042000的敏感性。第1、2页同属B1，不是四个任务。
+
+================================================================
+第1页｜B1  Where do night reports concentrate?
+建议时间：0:00–0:43
+
+MAIN SCRIPT（现场英文口播）
+My three tasks examine spatial concentration, weekly rhythms, and monthly sensitivity. For B1, the map locates night-reporting rates, and log boxplots reveal variation within boroughs. Tracts need at least five hundred residents. Tract zero-four-two-zero-zero contributes about a quarter of eligible Bronx night reports. Excluding it lowers the borough-wide rate from about sixty-five to forty-nine per thousand, while the tract median barely changes. A high borough rate therefore does not describe every tract.
+
+中文对照
+我的三个任务分别研究空间集中、每周节律和月度结果的敏感性。B1用地图定位夜间举报率，用对数箱线图比较行政区内部差异；计算费率的普查区至少有500名居民。042000一个区就贡献约四分之一的合资格Bronx夜间举报。排除后，Bronx合并费率从约65降到49件/千人，中位数却几乎不变。因此，行政区整体高值不代表每个普查区都高。
+
+设计、数据处理、R实现和问答补充（不全部朗读）
+Task abstraction: locate spatial concentration and compare distributions. One observation is one census tract; GEOID identifies it, borough is nominal, and population/count/rate are quantitative. Sequential color encodes ordered rates. Logarithmic position preserves the long tail; boxes give tracts equal weight. The pooled borough rate is 1,000 × total night reports / total eligible population. Both scenarios use eligible tracts (ACS population ≥500); exclusion also removes the tract population. Night means 22:00–05:59. Exact medians: Bronx 40.55, Manhattan 38.73. Removing 042000 changes the Bronx median only from 40.55 to 40.40; pooled rate 65.45 to 49.02. This does not establish that the tract is erroneous. R: sf::st_within() audits coordinates against original boundaries, data.table aggregates, leaflet::addPolygons() builds the map, and plotly links the boxplot. The slide uses direct screenshots of the current Dashboard map and boxplot. It does not redraw the figures.
+
+================================================================
+第2页｜B1  How do category reporting profiles differ?
+建议时间：0:43–1:23
+
+MAIN SCRIPT（现场英文口播）
+This bubble chart adds a high-dimensional comparison. Each point is a borough-category group. Position encodes night-to-day and weekend-to-weekday ratios. Area shows annual reports per thousand residents; color identifies category. This separates reporting timing from volume. Commercial reports concentrate especially at night and on weekends, while Other noise is more daytime-oriented. In R, data.table calculates comparable ratios, and Plotly draws area-scaled bubbles and supports filtering.
+
+中文对照
+气泡图用于高维比较。每个点是一个行政区与举报类别的组合。横纵位置表示夜间与白天、周末与工作日的比值；面积表示年每千人举报量，颜色表示类别。这样能区分举报的时间偏向和总量。商业类尤其集中于夜间和周末，Other noise更偏白天。R中用data.table计算可比较的比值，用Plotly实现面积编码和筛选。
+
+设计、数据处理、R实现和问答补充（不全部朗读）
+Three quantitative visual attributes and one nominal attribute are shown simultaneously: x = (night reports / 8 hours) / (daytime reports / 16 hours); y = (weekend reports / 104 days) / (weekday reports / 262 days) in leap year 2024; bubble AREA = annual reports per 1,000 borough residents; color = noise category. Borough is identified by labels, hover and filtering, not an additional numerical axis. Monthly CV is hover detail only. This is a multidimensional view, not four quantitative axes. Position permits precise ratio comparisons; area carries supplementary volume, and categorical hue identifies type. Keep one size reference across filters. Commercial ranges across five boroughs: night/day 2.86–4.36, weekend/weekday 2.27–2.91. These are ranges, not confidence intervals. The borough population denominator differs from the eligible-tract denominator in B1's map. R functions: data.table aggregation; plotly::add_markers() with sizemode='area' and fixed sizeref.
+
+================================================================
+第3页｜B2  When do commercial reports concentrate?
+建议时间：1:23–2:01（含一次约5秒交互）
+
+MAIN SCRIPT（现场英文口播）
+B2 examines when these differences occur. The heatmap locates weekday-hour peaks; aligned curves compare weekdays and weekends. Dividing counts by the actual number of relevant days makes them comparable. Commercial reports peak at eleven p.m. on weekdays and midnight on weekends. Midnight belongs to the new calendar day. In the Dashboard, filtering to Commercial and selecting Saturday links the heatmap with its daily curve.
+
+中文对照
+B2进一步看这些差异发生在什么时间。热力图定位星期与小时的高峰，使用共同坐标的曲线比较工作日和周末。件数除以实际对应天数后才具有可比性。商业类工作日高峰为23:00，周末高峰为00:00；午夜属于新的一天。在Dashboard中选Commercial，再点Saturday，可以联动查看该日曲线。
+
+设计、数据处理、R实现和问答补充（不全部朗读）
+Task abstraction: identify temporal patterns and compare categories. Commercial is an illustrative case after the category comparison; it is not the whole 311 dataset. Heatmap cells are category × weekday × hour summaries, divided by the number of that weekday in 2024. Reference curves divide weekday counts by 262 and weekend counts by 104. Ordered color magnitude locates peaks, and aligned x/y axes support direct profile comparison. Do not compare raw five-day and two-day totals. The slide shows Commercial, while the Dashboard defaults to All types: select Commercial before demonstrating. Sunday 00:00 must not be described as Sunday evening. R: data.table groups weekday/hour; plotly::plot_ly(type='heatmap') and plotly::add_lines(); JavaScript callbacks connect category and weekday selection. Demo is optional and must fit inside the three-minute allocation.
+
+================================================================
+第4页｜B3  Is the monthly peak robust to one concentrated tract?
+建议时间：2:01–2:44，预留约16秒用于停顿和交接
+
+MAIN SCRIPT（现场英文口播）
+B3 checks whether the monthly conclusion is robust. Daily averages account for month length; the dashed line excludes tract zero-four-two-zero-zero. The peak changes from September to June, but August-to-September reports still rise by about four hundred and fourteen per day. Separate quantity and share views show that night reports increase even while their share falls. R uses data.table aggregation and Plotly lines. These are reporting patterns in one year, not measured noise exposure or causal effects.
+
+中文对照
+B3检验月度结论是否稳健。日均量控制月份长短，虚线表示排除042000的敏感性情景。最高月份从9月变为6月，但排除后8到9月仍增加约414件/日。数量与占比分开画，显示夜间举报绝对量增加的同时，占比仍然下降。R中用data.table汇总和Plotly折线实现。这只是单年举报记录的模式，不是实测噪音或因果效应。
+
+设计、数据处理、R实现和问答补充（不全部朗读）
+Task abstraction: compare trajectories and test sensitivity. Divide each month's full and excluded counts by the same actual calendar days; unmatched events stay in city totals. The exclusion removes 63,569 reports linked to 042000, while the full-data primary result is retained. Full peak September 2,932.0/day; exclusion peak June 2,468.0/day versus September 2,400.8/day (difference 67.2). Excluded August–September total increase 413.8/day. Full night count rises 1,006.3→1,340.5/day while share falls 49.2%→45.7%; exclusion also retains that direction, 980.5→1,150.6/day and 49.3%→47.9%. The slide retains the original Dashboard axes, category traces and colors. The right chart shows full-data category shares; the gray exclusion line appears on the left volume chart. Excluded night shares are available in Dashboard hover details and calculation tables. This does not say the September increase disappears, the tract is wrong, every borough increases, or a stable seasonal mechanism is established. R: data.table monthly aggregation, plotly::add_lines() and browser callbacks for month selection.
+
+================================================================
+交互与控时
+只建议现场演示一次：提前打开B页并定位B2，选择Commercial，再点击Saturday。操作约5秒，立即返回讲稿。若设备切换耗时，改为口头说明，视频中再完整展示。
+B2静态PPT展示的是Commercial，Dashboard默认All types；演示前务必先切Commercial。
+不要在现场逐一演示全部9张图。所有任务在PPT中有位置，全部图和交互放进提交的demo视频。
+
+需要避免的表述
+1. 不说整个Bronx都更吵；区级合并费率与典型普查区中位数不是一回事。
+2. 不把面积说成半径，也不说四个数值轴；气泡图是三个定量属性加一个类别属性。
+3. 周末/工作日按实际日数，夜间/白天按8/16小时；不要混成全年原始总数之比。
+4. 不把Sunday 00:00说成Sunday evening。
+5. 排除042000是敏感性情景，不是把它认定为错误数据；9月增量没有消失，只是不再是最高月。
+6. 不说每个行政区的夜间件数都增加；排除后Bronx的8到9月夜间日均反而略降。
+7. 只观察2024年的时间模式，不能据此确立稳定的季节机制或因果解释。
+8. 举报不等于实际噪音强度；数据在普查区层面，不代表具体房屋的声学暴露。
+
+复现与来源
+data/tracts.csv；data/noise-time.csv；data/noise-tract-month-type.csv；data/noise-monthly-excluding-042000.csv
+module_B/visualizations.R；module_B/audit_noise.R；scripts/dashboard.js
+NYC 311: https://data.cityofnewyork.us/d/erm2-nwe9
+ACS population: https://api.census.gov/data/2024/acs/acs5/groups/B01003.html
+
+2026-11-30 截图版更新：对应 output/B_Noise_Dashboard_Screenshots_Final.pptx。四页中的七张图均直接截自当前绿色Dashboard；没有重新绘图。B2已选择Commercial。PPT静态显示截图，交互仍在Dashboard中演示。

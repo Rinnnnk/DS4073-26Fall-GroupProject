@@ -1,0 +1,1 @@
+Final screenshot PPTX: four slides; seven embedded PNGs byte-identical to current Dashboard screenshots. B2 uses Commercial. No redrawn charts. Final package, font and first-party import checks passed. Four rendered final slides visually reviewed. Static screenshot deck delivered locally because live viewer image persistence failed.

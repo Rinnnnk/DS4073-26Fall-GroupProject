@@ -118,3 +118,14 @@ a { color: #196d6c; }
   .navbar-nav > li { flex: 0 0 auto; float: none; }
   .navbar-nav > li > a { font-size: 13px; white-space: nowrap; padding-left: 12px; padding-right: 12px; }
 }
+
+/* Keep the Lab 10 fill shell; allow each member's multi-row page to scroll. */
+.section.level1.vertical-layout-fill { overflow-y: auto !important; overflow-x: hidden; }
+.vertical-layout-fill .dashboard-row { min-height: 580px; flex-shrink: 0; }
+.nyc-viz, .nyc-viz.c-wide-map, .nyc-viz.a-case-viz { height: auto; }
+.nyc-viz > .html-widget { height: 344px !important; }
+.nyc-viz.c-wide-map > .html-widget { height: 420px !important; }
+.nyc-viz.a-case-viz > .html-widget { height: 255px !important; }
+@media (max-width: 1400px) {
+  .navbar-inverse .navbar-nav > li > a { padding-left: 9px; padding-right: 9px; font-size: 11px; }
+}

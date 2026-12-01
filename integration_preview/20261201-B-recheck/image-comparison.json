@@ -1,0 +1,47 @@
+[
+  {
+    "chart": "b-noise-borough-change",
+    "same_dimensions": true,
+    "identical_pixels": true
+  },
+  {
+    "chart": "b-noise-bubble",
+    "same_dimensions": true,
+    "identical_pixels": true
+  },
+  {
+    "chart": "b-noise-clock",
+    "same_dimensions": true,
+    "identical_pixels": true
+  },
+  {
+    "chart": "b-noise-hour",
+    "same_dimensions": true,
+    "identical_pixels": true
+  },
+  {
+    "chart": "b-noise-map",
+    "same_dimensions": true,
+    "identical_pixels": true
+  },
+  {
+    "chart": "b-noise-mix",
+    "same_dimensions": true,
+    "identical_pixels": true
+  },
+  {
+    "chart": "b-noise-month",
+    "same_dimensions": true,
+    "identical_pixels": true
+  },
+  {
+    "chart": "b-noise-night",
+    "same_dimensions": true,
+    "identical_pixels": true
+  },
+  {
+    "chart": "b-noise-tract-box",
+    "same_dimensions": true,
+    "identical_pixels": true
+  }
+]

@@ -9,30 +9,257 @@ output:
     self_contained: true
     mathjax: null
     css: dashboard.css
+params:
+  rebuild_data: false
 ---
 
-<!-- Based on the supplied Lab 10 Dashboard.Rmd template.
-     All data helpers and plot-building code are included in this Rmd. -->
+```{r configure-spatial-runtime, include=FALSE}
+configure_spatial_runtime <- function() {
+  valid_transform <- function() {
+    suppressWarnings(tryCatch({
+      point <- sf::st_sfc(sf::st_point(c(-73.9, 40.8)), crs = 4326)
+      projected <- sf::st_transform(point, 2263)
+      restored <- sf::st_transform(projected, 4326)
+      xy <- sf::st_coordinates(restored)
+      isTRUE(all(is.finite(xy))) && max(abs(xy[1, ] - c(-73.9, 40.8))) < 1e-6
+    }, error = function(e) FALSE))
+  }
+  original_paths <- sf::sf_proj_search_paths()
+  requested <- Sys.getenv("NYC_PROJ_DIR")
+  if (nzchar(requested) && file.exists(file.path(requested, "proj.db"))) {
+    suppressWarnings(try(sf::sf_proj_search_paths(requested), silent = TRUE))
+  }
+  if (valid_transform()) return(invisible(sf::sf_proj_search_paths()))
+  candidates <- unique(c(requested, original_paths,
+    Sys.getenv("PROJ_DATA"), Sys.getenv("PROJ_LIB"),
+    system.file("proj", package = "sf"), system.file("proj", package = "terra"),
+    file.path(.libPaths(), "sf", "proj"), file.path(.libPaths(), "terra", "proj"),
+    "/opt/homebrew/share/proj", "/opt/homebrew/opt/proj/share/proj",
+    "/usr/local/share/proj", "/usr/share/proj"))
+  for (directory in candidates[nzchar(candidates)]) {
+    if (!file.exists(file.path(directory, "proj.db"))) next
+    suppressWarnings(try(sf::sf_proj_search_paths(directory), silent = TRUE))
+    if (valid_transform()) return(invisible(directory))
+  }
+  sf::sf_proj_search_paths(original_paths)
+  stop("No working PROJ database was found. Repair the sf/PROJ installation or set NYC_PROJ_DIR to a valid PROJ data directory.")
+}
+configure_spatial_runtime()
+```
+
+<!-- Optional raw-data rebuild: set params.rebuild_data to true to run both
+     preprocessing blocks before the dashboard. Default Knit uses bundled data/. -->
+
+```{r prepare-raw-data, include=FALSE, eval=params$rebuild_data}
+local({
+suppressPackageStartupMessages({
+  library(data.table)
+  library(sf)
+})
+raw <- "raw-events"
+source_dir <- "source"
+out <- "data"
+dir.create(out, showWarnings = FALSE)
+boroughs <- c("Bronx", "Brooklyn", "Manhattan", "Queens", "Staten Island")
+
+read_acs <- function(file, fields) {
+  name <- paste0("acs-", file)
+  path <- file.path(source_dir, paste0(name, ".dat"))
+  archive <- file.path(source_dir, paste0(name, ".zip"))
+  if (!file.exists(path) && file.exists(archive)) {
+    scratch <- tempfile("nyc-acs-")
+    dir.create(scratch)
+    on.exit(unlink(scratch, recursive = TRUE))
+    path <- unzip(archive, files = paste0(name, ".dat"), exdir = scratch)
+  }
+  tbl <- fread(path, sep = "|", select = c("GEO_ID", fields))
+  tbl <- tbl[grepl("^1400000US36[0-9]{9}$", GEO_ID)]
+  tbl[, GEOID := sub("^1400000US", "", GEO_ID)]
+  tbl[, GEO_ID := NULL]
+  # Census special negative values convey suppression or other unavailability.
+  tbl[, (fields) := lapply(.SD, function(x) fifelse(x >= 0, as.numeric(x), NA_real_)), .SDcols = fields]
+  stopifnot(!anyDuplicated(tbl$GEOID))
+  tbl
+}
+
+shapes <- st_read(file.path(source_dir, "tracts.geojson"), quiet = TRUE)
+stopifnot(nrow(shapes) == 2325L, !anyDuplicated(shapes$geoid))
+shapes <- st_make_valid(st_transform(shapes, 2263))
+tracts <- data.table(
+  GEOID = shapes$geoid, borough = shapes$boroname, tract = shapes$ct2020,
+  NTA = shapes$ntaname, area_km2 = as.numeric(units::set_units(st_area(shapes), km^2))
+)
+tracts[, label := paste(borough, "tract", tract)]
+for (spec in list(c("b01003", "B01003_E001", "population"), c("b19013", "B19013_E001", "income"),
+                  c("b25064", "B25064_E001", "rent"))) {
+  counts <- read_acs(spec[1], spec[2])
+  setnames(counts, spec[2], spec[3])
+  tracts[counts, (spec[3]) := get(paste0("i.", spec[3])), on = "GEOID"]
+}
+burden_fields <- sprintf("B25070_E%03d", c(1L, 7:11))
+burden <- read_acs("b25070", burden_fields)
+burden[, computable := B25070_E001 - B25070_E011]
+burden[, burden_30 := rowSums(.SD), .SDcols = sprintf("B25070_E%03d", 7:10)]
+burden[, burden_rate := fifelse(computable > 0, burden_30 / computable, NA_real_)]
+tracts[burden, `:=`(computable = i.computable, burden_rate = i.burden_rate), on = "GEOID"]
+stopifnot(all(tracts$burden_rate >= 0 & tracts$burden_rate <= 1, na.rm = TRUE),
+          all(tracts$borough %in% boroughs))
+
+read_events <- function(type, date_field, id_field) {
+  months <- sprintf("%s-2024-%02d.csv", type, 1:12)
+  result <- rbindlist(lapply(seq_along(months), function(i) {
+    input <- fread(file.path(raw, months[i]), colClasses = list(character = c(id_field, date_field)))
+    stopifnot(nrow(input) > 0L, all(substr(input[[date_field]], 1L, 7L) == sprintf("2024-%02d", i)))
+    input[, month := i]
+  }))
+  stopifnot(!anyNA(result[[id_field]]), !anyDuplicated(result[[id_field]]))
+  result
+}
+
+assign_tract <- function(tbl) {
+  # Count missing or out-of-region coordinates separately from point-in-polygon failures.
+  has_xy <- is.finite(tbl$longitude) & is.finite(tbl$latitude)
+  near_nyc <- has_xy & tbl$longitude >= -74.35 & tbl$longitude <= -73.65 &
+    tbl$latitude >= 40.47 & tbl$latitude <= 40.97
+  xy <- tbl[near_nyc, .(longitude, latitude)]
+  pts <- st_transform(st_as_sf(xy, coords = c("longitude", "latitude"), crs = 4326), 2263)
+  idx <- st_within(pts, shapes)
+  one <- lengths(idx) == 1L
+  tbl[, GEOID := NA_character_]
+  tbl[which(near_nyc)[one], GEOID := shapes$geoid[unlist(idx[one])]]
+  data.table(raw_rows = nrow(tbl), coordinate_pairs = sum(has_xy),
+             within_bbox = sum(near_nyc), unique_tract = sum(one), ambiguous = sum(lengths(idx) > 1L))
+}
+
+noise <- read_events("noise", "created_date", "unique_key")
+nypd <- read_events("nypd", "cmplnt_fr_dt", "cmplnt_num")
+noise_qa <- assign_tract(noise)
+nypd_qa <- assign_tract(nypd)
+noise[, date := as.IDate(substr(created_date, 1L, 10L))]
+noise[, hour := as.integer(substr(created_date, 12L, 13L))]
+stopifnot(!anyNA(noise$date), !anyNA(noise$hour), all(noise$hour %in% 0:23))
+noise[, weekday := (as.POSIXlt(date)$wday + 6L) %% 7L + 1L]
+noise[, late := hour >= 22L | hour < 6L]
+noise[, type := fcase(
+  complaint_type == "Noise - Residential", "Residential",
+  complaint_type == "Noise - Street/Sidewalk", "Street/sidewalk",
+  complaint_type == "Noise - Commercial", "Commercial",
+  complaint_type == "Noise - Vehicle", "Vehicle",
+  default = "Other noise"
+)]
+boro_lookup <- setNames(boroughs, toupper(boroughs))
+noise[, reported_borough := unname(boro_lookup[toupper(trimws(borough))])]
+noise[tracts, mapped_borough := i.borough, on = "GEOID"]
+noise[, time_borough := fcoalesce(mapped_borough, reported_borough)]
+# City time totals keep every selected request. By-borough views exclude requests
+# without a declared or spatially assigned borough.
+time_summary <- rbindlist(list(
+  noise[, .N, by = .(type, month, weekday, hour)][, borough := "All NYC"],
+  noise[!is.na(time_borough), .N, by = .(borough = time_borough, type, month, weekday, hour)]
+), use.names = TRUE)
+stopifnot(time_summary[borough == "All NYC", sum(N)] == nrow(noise))
+stopifnot(all(time_summary$borough %in% c("All NYC", boroughs)))
+noise_hour <- noise[!is.na(GEOID), .N, by = .(GEOID, hour)]
+tracts[noise[!is.na(GEOID), .(noise_count = .N, night_count = sum(late)), by = GEOID],
+       `:=`(noise_count = i.noise_count, night_count = i.night_count), on = "GEOID"]
+nypd[, law := fcase(law_cat_cd == "FELONY", "Felony", law_cat_cd == "MISDEMEANOR", "Misdemeanor",
+                   law_cat_cd == "VIOLATION", "Violation", default = "Other/unknown")]
+tracts[nypd[!is.na(GEOID), .(nypd_count = .N), by = GEOID], nypd_count := i.nypd_count, on = "GEOID"]
+nypd[tracts, mapped_borough := i.borough, on = "GEOID"]
+law_summary <- nypd[!is.na(mapped_borough), .N, by = .(borough = mapped_borough, law)]
+setnafill(tracts, fill = 0, cols = c("noise_count", "night_count", "nypd_count"))
+stopifnot(sum(tracts$noise_count) == noise_qa$unique_tract,
+          sum(tracts$nypd_count) == nypd_qa$unique_tract, sum(law_summary$N) == nypd_qa$unique_tract)
+
+stations <- as.data.table(jsonlite::fromJSON(file.path(source_dir, "mta.json")))
+stations <- stations[, .(complex_id, display_name, daytime_routes, borough,
+                         latitude = as.numeric(latitude), longitude = as.numeric(longitude))]
+stopifnot(!anyDuplicated(stations$complex_id), all(is.finite(stations$latitude)), all(is.finite(stations$longitude)))
+station_sf <- st_transform(st_as_sf(stations, coords = c("longitude", "latitude"), crs = 4326), 2263)
+representative <- suppressWarnings(st_point_on_surface(shapes))
+nearest <- st_nearest_feature(representative, station_sf)
+distance <- st_distance(representative, station_sf[nearest, ], by_element = TRUE)
+tracts[, station_m := as.numeric(units::set_units(distance, m))]
+tracts[, station_name := stations$display_name[nearest]]
+tracts[, density := fifelse(area_km2 > 0, population / area_km2, NA_real_)]
+for (k in c("noise", "night", "nypd")) {
+  tracts[, (paste0(k, "_rate")) := fifelse(population >= 500, 1000 * get(paste0(k, "_count")) / population, NA_real_)]
+}
+stopifnot(all(tracts$station_m >= 0), all(tracts$night_count <= tracts$noise_count))
+tracts[, profile := complete.cases(rent, night_rate, nypd_rate, station_m, density)]
+stopifnot(tracts[profile == TRUE, .N] >= 1000L)
+
+months <- rbindlist(list(
+  noise[, .N, by = month][, source := "311 noise"],
+  nypd[, .N, by = month][, source := "NYPD"]
+))
+qa <- rbindlist(list(cbind(source = "311 noise", noise_qa), cbind(source = "NYPD", nypd_qa)))
+fwrite(tracts, file.path(out, "tracts.csv"))
+fwrite(stations, file.path(out, "stations.csv"))
+fwrite(time_summary, file.path(out, "noise-time.csv"))
+fwrite(noise_hour, file.path(out, "tract-noise-hour.csv"))
+fwrite(law_summary, file.path(out, "nypd-law.csv"))
+fwrite(months, file.path(out, "source-months.csv"))
+fwrite(qa, file.path(out, "join-audit.csv"))
+display_shapes <- st_transform(st_simplify(shapes[, "geoid"], dTolerance = 65, preserveTopology = TRUE), 4326)
+st_write(display_shapes, file.path(out, "tract-boundaries.geojson"), delete_dsn = TRUE, quiet = TRUE)
+print(qa)
+print(tracts[, .(mapped = .N, rent = sum(!is.na(rent)), burden = sum(computable >= 50 & !is.na(burden_rate), na.rm=TRUE),
+                 rate = sum(population >= 500, na.rm=TRUE), profile = sum(profile))])
+})
+```
+
+```{r prepare-noise-data, include=FALSE, eval=params$rebuild_data}
+local({
+# Reassign unique event coordinates using the original, unsimplified tract boundaries.
+suppressPackageStartupMessages({library(data.table); library(sf)})
+tracts <- fread('data/tracts.csv', colClasses=c(GEOID='character'))
+shapes <- st_make_valid(st_transform(st_read('source/tracts.geojson',quiet=TRUE),2263))
+noise <- rbindlist(lapply(1:12,function(month) {
+  t <- fread(sprintf('raw-events/noise-2024-%02d.csv',month),colClasses=c(unique_key='character',created_date='character'))
+  t[,month:=month]
+}))
+stopifnot(nrow(noise)==753278L,!anyDuplicated(noise$unique_key))
+xy <- unique(noise[is.finite(longitude)&is.finite(latitude)&longitude>=-74.35&longitude<=-73.65&latitude>=40.47&latitude<=40.97,.(longitude,latitude)])
+hit <- st_within(st_transform(st_as_sf(xy,coords=c('longitude','latitude'),crs=4326),2263),shapes)
+xy[,GEOID:=vapply(hit,function(i)if(length(i)==1L)as.character(shapes$geoid[i]) else NA_character_,character(1))]
+noise[xy,GEOID:=i.GEOID,on=.(longitude,latitude)]
+noise[,hour:=as.integer(substr(created_date,12,13))]
+noise[,late:=hour>=22L|hour<6L]
+noise[,type:=fcase(complaint_type=='Noise - Residential','Residential',complaint_type=='Noise - Street/Sidewalk','Street/sidewalk',complaint_type=='Noise - Commercial','Commercial',complaint_type=='Noise - Vehicle','Vehicle',default='Other noise')]
+noise[tracts,mapped_borough:=i.borough,on='GEOID']
+noise[,time_borough:=fcoalesce(mapped_borough, fcase(borough=='BRONX','Bronx',borough=='BROOKLYN','Brooklyn',borough=='MANHATTAN','Manhattan',borough=='QUEENS','Queens',borough=='STATEN ISLAND','Staten Island',default=NA_character_))]
+counts <- noise[!is.na(GEOID),.(noise_count=.N,night_count=sum(late)),by=GEOID]
+check <- merge(counts,tracts[,.(GEOID,noise_count,night_count)],by='GEOID')
+stopifnot(sum(counts$noise_count)==749472L,all(check$noise_count.x==check$noise_count.y),all(check$night_count.x==check$night_count.y))
+monthly <- noise[,.(calls=.N,night=sum(late)),by=.(GEOID,borough=time_borough,month,type)]
+fwrite(monthly,'data/noise-tract-month-type.csv')
+hotspot <- noise[GEOID=='36005042000']
+coordinate_counts <- hotspot[, .N,by=.(longitude,latitude)][order(-N)]
+daily_counts <- hotspot[, .N,by=.(date=substr(created_date,1,10))][order(-N)]
+audit <- data.table(metric=c('all_reports','late_night_reports','unique_ids','distinct_coordinates','distinct_dates','largest_coordinate_count','largest_day_count'),
+ value=c(nrow(hotspot),sum(hotspot$late),uniqueN(hotspot$unique_key),nrow(coordinate_counts),nrow(daily_counts),coordinate_counts$N[1],daily_counts$N[1]))
+fwrite(audit,'data/noise-hotspot-record-audit.csv')
+print(audit)
+print(hotspot[,.(calls=.N,night=sum(late)),by=month][order(month)])
+print(hotspot[,.(calls=.N,night=sum(late)),by=type])
+print(coordinate_counts[1:5]); print(daily_counts[1:5])
+for(exclude in c(FALSE,TRUE)) {
+ x<-monthly[!exclude | is.na(GEOID) | GEOID!='36005042000']
+ m<-x[,.(calls=sum(calls),night=sum(night)),by=month]
+ days<-as.integer(diff(seq(as.Date('2024-01-01'),as.Date('2025-01-01'),by='month')))
+ m[,`:=`(daily=calls/days[month],night_daily=night/days[month],share=night/calls)]
+ print(list(exclude_hotspot=exclude,peak=m[which.max(daily),month],comparison=m[month%in%8:9][order(month)]))
+}
+})
+```
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
 library(flexdashboard)
-projection_data <- Sys.getenv("NYC_PROJ_DIR")
-if (nzchar(projection_data)) sf::sf_proj_search_paths(projection_data)
-# Derive shared measures from the reproducible tract and time tables.
 suppressPackageStartupMessages(library(data.table))
 borough_order <- c("Bronx", "Brooklyn", "Manhattan", "Queens", "Staten Island")
 boro_colors <- setNames(c("#9A5A3B", "#217B78", "#284B75", "#7261A1", "#9C761E"), borough_order)
-noise_types <- c("Residential", "Street/sidewalk", "Commercial", "Vehicle", "Other noise")
-noise_colors <- setNames(c("#284B75", "#2E8079", "#9E5D46", "#8673A8", "#A78035"), noise_types)
-quad_labels <- c("Lower rent / fewer reports", "Lower rent / more reports",
-                 "Higher rent / fewer reports", "Higher rent / more reports")
-quad_colors <- setNames(c("#558997", "#A4834B", "#507A5A", "#AD594A"), quad_labels)
-cluster_colors <- c("#2E8079", "#325C87", "#AA673C", "#826699")
-weekdays_short <- c("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-calendar <- data.table(date = seq(as.Date("2024-01-01"), as.Date("2024-12-31"), by = "day"))
-calendar[, month := as.integer(format(date, "%m"))]
-calendar[, weekday := (as.POSIXlt(date)$wday + 6L) %% 7L + 1L]
 show_n <- function(x) formatC(x, digits = 0, format = "f", big.mark = ",")
 show_dollar <- function(x) paste0("$", show_n(x))
 is_top_coded <- function(x) x == 3501
@@ -40,115 +267,6 @@ show_rent <- function(x) ifelse(is_top_coded(x), "$3,500+", show_dollar(x))
 show_pct <- function(x) sprintf("%.1f%%", 100 * x)
 pct_rank <- function(x) 100 * (frank(x, ties.method = "average") - 1) / (length(x) - 1)
 
-sample_masks <- function(profile) {
-  top_coded <- is_top_coded(profile$rent)
-  high_reporting <- profile$night_rate > quantile(profile$night_rate, .99) |
-                    profile$nypd_rate > quantile(profile$nypd_rate, .99)
-  list(
-    "All eligible tracts" = rep(TRUE, nrow(profile)),
-    "Exclude $3,500+ rents" = !top_coded,
-    "Trim the upper tail of both report rates" = !high_reporting,
-    "Apply both exclusions" = !top_coded & !high_reporting
-  )
-}
-
-fit_profile_groups <- function(z, k) {
-  set.seed(4073)
-  kmeans(z, centers = k, nstart = 25L, iter.max = 100L)
-}
-
-adjusted_rand <- function(reference, refit) {
-  # Compare co-membership pairs while correcting for agreement expected by chance.
-  counts <- table(reference, refit)
-  pairs <- function(n) sum(n * (n - 1) / 2)
-  expected <- pairs(rowSums(counts)) * pairs(colSums(counts)) / pairs(sum(counts))
-  (pairs(counts) - expected) /
-    ((pairs(rowSums(counts)) + pairs(colSums(counts))) / 2 - expected)
-}
-
-load_analysis <- function() {
-  tr <- fread("data/tracts.csv", colClasses = list(character = c("GEOID", "tract")))
-  shapes <- suppressWarnings(sf::st_read("data/tract-boundaries.geojson", quiet = TRUE))
-  stopifnot(!anyDuplicated(tr$GEOID), !anyDuplicated(shapes$geoid), setequal(tr$GEOID, shapes$geoid))
-  # Both ranks use the same sample and ordering, and retain the original rates.
-  burden <- tr[!is.na(rent) & computable >= 50 & !is.na(burden_rate)]
-  burden[, rank_gap := pct_rank(burden_rate) - pct_rank(rent)]
-  profile <- tr[profile == TRUE]
-  rent_cut <- median(profile$rent)
-  night_cut <- median(profile$night_rate)
-  profile[, quad := quad_labels[1L + as.integer(night_rate >= night_cut) + 2L * as.integer(rent >= rent_cut)]]
-  profile[, high_rent := rent >= quantile(rent, .75)]
-  favorable <- c("Lower rent", "Fewer night reports", "Fewer NYPD reports", "Closer rail")
-  profile[, `:=`(cost = pct_rank(-rent), quiet = pct_rank(-night_rate),
-                  reports = pct_rank(-nypd_rate), rail = pct_rank(-station_m))]
-  profile[, burden_good := NA_real_]
-  profile[!is.na(burden_rate) & computable >= 50, burden_good := pct_rank(-burden_rate)]
-
-  # Select two upper-quartile tracts in the same borough whose rents are
-  # within USD 100. Maximize separation between the upper/lower night-rate quartiles.
-  high <- profile[high_rent == TRUE & !is_top_coded(rent)]
-  lows <- high[night_rate <= quantile(high$night_rate, .25), .(borough, low = GEOID, low_rent = rent, low_night = night_rate)]
-  highs <- high[night_rate >= quantile(high$night_rate, .75), .(borough, high = GEOID, high_rent = rent, high_night = night_rate)]
-  comparable <- merge(lows, highs, by = "borough", allow.cartesian = TRUE)
-  comparable <- comparable[abs(high_rent - low_rent) <= 100]
-  comparable[, gap := high_night - low_night]
-  exemplar <- comparable[order(-gap, abs(high_rent - low_rent), low, high)][1]
-  examples <- profile[match(c(exemplar$low, exemplar$high), GEOID)]
-  stopifnot(nrow(examples) == 2L, !anyNA(examples$GEOID))
-
-  # Cluster on separate source measures. Log-transform long-tailed spatial
-  # rates and rail distance before applying a common standard deviation scale.
-  feature <- with(profile, cbind(pmin(rent, 3500), log1p(night_rate), log1p(nypd_rate), log1p(station_m), log1p(density)))
-  colnames(feature) <- c("Gross rent", "Night reports", "NYPD reports", "Rail distance", "Population density")
-  z <- scale(feature)
-  fit <- fit_profile_groups(z, 4L)
-  # Label groups in order of mean rent for deterministic display.
-  labels <- order(fit$centers[, 1L])
-  ordered_cluster <- match(fit$cluster, labels)
-  pca <- prcomp(z, center = FALSE, scale. = FALSE)
-  distances <- dist(z)
-  silhouette <- cluster::silhouette(ordered_cluster, distances)
-  candidate_k <- 2:5
-  model_check <- data.table(k = candidate_k, mean_width = vapply(candidate_k, function(k) {
-    if (k == 4L) return(mean(silhouette[, "sil_width"]))
-    groups <- fit_profile_groups(z, k)$cluster
-    mean(cluster::silhouette(groups, distances)[, "sil_width"])
-  }, numeric(1)))
-  samples <- sample_masks(profile)
-  tradeoff_check <- rbindlist(lapply(samples, function(keep) {
-    s <- profile[keep]
-    data.table(tracts = nrow(s),
-      correlation = cor(s$rent, s$night_rate, method = "spearman"),
-      high_high = mean(s$rent >= median(s$rent) & s$night_rate >= median(s$night_rate)))
-  }), idcol = "sample")
-  stability_check <- rbindlist(lapply(samples[-1], function(keep) {
-    refit <- fit_profile_groups(scale(feature[keep, , drop = FALSE]), 4L)
-    data.table(tracts = sum(keep), agreement = adjusted_rand(fit$cluster[keep], refit$cluster))
-  }), idcol = "sample")
-  profile[, `:=`(cluster = ordered_cluster, PC1 = pca$x[, 1L], PC2 = pca$x[, 2L],
-                  silhouette = silhouette[, "sil_width"])]
-  centers <- fit$centers[labels, , drop = FALSE]
-  scores <- pca$sdev^2 / sum(pca$sdev^2)
-  list(tr = tr, shapes = shapes, stations = fread("data/stations.csv"), burden = burden,
-       profile = profile, rent_cut = rent_cut, night_cut = night_cut, favorable = favorable,
-       examples = examples, centers = centers, scores = scores, audit = fread("data/join-audit.csv"),
-       tradeoff_check = tradeoff_check, model_check = model_check, stability_check = stability_check,
-       time = fread("data/noise-time.csv"), tract_hour = fread("data/tract-noise-hour.csv",
-                colClasses = list(character = "GEOID")),
-       law = fread("data/nypd-law.csv"), source_months = fread("data/source-months.csv"))
-}
-
-period_data <- function(d, selected) {
-  clock <- d$time[borough == "All NYC" & (selected == "All types" | type == selected)]
-  matrix_points <- clock[, .(calls = sum(N)), by = .(weekday, hour)]
-  matrix_points <- matrix_points[CJ(weekday = 1:7, hour = 0:23), on = .(weekday, hour)]
-  matrix_points[is.na(calls), calls := 0L]
-  exposure <- calendar[, .(days = .N), by = weekday][order(weekday)]
-  matrix_points[, rate := calls / exposure$days[weekday]]
-  matrix_points
-}
-
-# Reusable, locally rendered Plotly and Leaflet charts for the course dashboard.
 navy <- "#23485F"
 teal <- "#217B78"
 clay <- "#B35F49"
@@ -241,7 +359,20 @@ geo_map <- function(d, id, value, title, labels, bins = NULL, groups = NULL, sta
   map
 }
 
-# A-page denominators are independent of the common sample for Modules D and E.
+# Shared tract geometry, audit metadata, and the common eligible sample for D/E.
+nyc <- local({
+  tr <- fread("data/tracts.csv", colClasses = list(character = c("GEOID", "tract")))
+  shapes <- suppressWarnings(sf::st_read("data/tract-boundaries.geojson", quiet = TRUE))
+  stopifnot(!anyDuplicated(tr$GEOID), !anyDuplicated(shapes$geoid), setequal(tr$GEOID, shapes$geoid))
+  list(tr = tr, shapes = shapes, profile = tr[profile == TRUE],
+       audit = fread("data/join-audit.csv"))
+})
+```
+Wang Taohan · 2430026200 {#housing data-orientation=rows}
+==========================================
+
+```{r a-prepare, include=FALSE}
+# A | Wang Taohan | 2430026200
 housing_data <- function(tr, case_file = "data/acs_b25070_cases.csv") {
   stopifnot(!anyNA(tr$GEOID), !anyDuplicated(tr$GEOID))
   rent <- tr[is.finite(rent)]
@@ -299,9 +430,6 @@ housing_data <- function(tr, case_file = "data/acs_b25070_cases.csv") {
        burden_rho_exact = cor(uncapped$rent, uncapped$burden_rate, method = "spearman"))
 }
 
-# The bundled two-row extract retains ACS source fields. Pool 002–006 below
-# 30%, 007–009 at 30% to under 50%, and 010 at 50% or above. Remove 011 from
-# the denominator because the Census could not compute the ratio.
 housing_case_bands <- function(cases, path) {
   variables <- sprintf("B25070_E%03d", seq_len(11L))
   raw <- fread(path, colClasses = list(character = "GEO_ID"))
@@ -322,262 +450,76 @@ housing_case_bands <- function(cases, path) {
   bands
 }
 
-# Preserve upper-category labels in tooltips for both ACS measures.
 show_income <- function(x) ifelse(x == 250001, "$250,000+", show_dollar(x))
 
 housing_borough_labels <- function(map) {
-    leaflet::addLabelOnlyMarkers(map, lng = c(-73.882, -73.954, -73.97, -73.805, -74.155), lat = c(40.862, 40.647, 
-        40.783, 40.744, 40.58), label = borough_order, labelOptions = leaflet::labelOptions(noHide = TRUE, direction = "center", 
-        textOnly = TRUE, className = "a-borough-map-label"))
+  leaflet::addLabelOnlyMarkers(map,
+    lng = c(-73.882, -73.954, -73.970, -73.805, -74.155),
+    lat = c(40.862, 40.647, 40.783, 40.744, 40.580), label = borough_order,
+    labelOptions = leaflet::labelOptions(noHide = TRUE, direction = "center", textOnly = TRUE,
+      className = "a-borough-map-label"))
 }
 
 housing_budget_matrix <- function(coverage, default_budget, marker_trace) {
-    ordered <- coverage[order(budget, match(borough, borough_order))]
-    by_budget <- split(ordered, ordered$budget)
-    rows <- lapply(by_budget, function(s) list(shares = s$share, labels = show_pct(s$share), counts = paste(show_n(s$count), 
-        "of", show_n(s$eligible), "tracts"), total = show_n(sum(s$count)), title = show_dollar(s$budget[1L])))
-    available <- as.integer(names(rows))
-    scenarios <- lapply(available, function(budget) {
-        limits <- range(available)
-        if (budget == limits[1L]) 
-            return(budget + c(0, 250, 500))
-        if (budget == limits[2L]) 
-            return(budget + c(-500, -250, 0))
-        pmin(limits[2L], pmax(limits[1L], budget + c(-250, 0, 250)))
-    })
-    names(scenarios) <- names(rows)
-    first <- scenarios[[as.character(default_budget)]]
-    snapshots <- rows[as.character(first)]
-    n_boroughs <- length(borough_order)
-    z <- vapply(snapshots, function(s) s$shares, numeric(n_boroughs))
-    labels <- vapply(snapshots, function(s) s$labels, character(n_boroughs))
-    hover <- vapply(snapshots, function(s) {
-        paste0(borough_order, " · ", s$title, "<br>", s$labels, "<br>", s$counts)
-    }, character(n_boroughs))
-    coordinates <- which(matrix(TRUE, n_boroughs, length(first)), arr.ind = TRUE)
-    label_cutoff <- 0.631
-    annotations <- lapply(seq_len(nrow(coordinates)), function(k) list(x = coordinates[k, "col"] - 1L, y = coordinates[k, 
-        "row"] - 1L, text = labels[k], showarrow = FALSE, font = list(size = 13, color = if (z[k] >= label_cutoff) "#FFFFFF" else "#000000")))
-    selected <- match(default_budget, first) - 1L
-    outline <- list(type = "rect", x0 = selected - 0.48, x1 = selected + 0.48, y0 = -0.48, y1 = n_boroughs - 0.52, 
-        line = list(color = "#173743", width = 2))
-    palette <- list(list(0, "#F1F8F5"), list(0.45, "#9DD0C2"), list(0.64, "#327E78"), list(1, "#124A51"))
-    figure <- plotly::plot_ly(type = "heatmap", x = 0:2, y = seq_len(n_boroughs) - 1L, z = z, zmin = 0, zmax = 1, 
-        colorscale = palette, xgap = 3, ygap = 3, showscale = FALSE, text = hover, hovertemplate = "%{text}<extra></extra>")
-    figure <- finish(figure, "a-budget-matrix", "", "", left = 102, bottom = 42, x_options = list(range = c(-0.5, 
-        2.5), tickvals = 0:2, showgrid = FALSE, fixedrange = TRUE, ticktext = vapply(snapshots, function(s) s$title, 
-        character(1L))), y_options = list(range = c(n_boroughs - 0.5, -0.5), tickvals = seq_len(n_boroughs) - 1L, 
-        ticktext = borough_order, showgrid = FALSE, fixedrange = TRUE), annotations = annotations, shapes = list(outline))
-    htmlwidgets::onRender(figure, paste(readLines("module_A/budget.js", warn = FALSE), collapse = "\n"), list(rows = rows, 
-        scenarios = scenarios, boroughs = borough_order, markerTrace = marker_trace, labelCutoff = label_cutoff))
-}
-noise_monthly_summary <- function(time) {
-    by_type <- time[borough == "All NYC", .(calls = sum(N), night = sum(N[hour >= 22L | hour < 6L])), by = .(month, 
-        type)]
-    month_days <- tabulate(calendar$month)
-    by_type[, `:=`(rate, calls/month_days[month])]
-    overall <- by_type[, .(calls = sum(calls), night = sum(night), rate = sum(rate)), by = month][order(month)]
-    overall[, `:=`(night_share = night/calls, night_per_day = night/month_days[month])]
-    by_borough <- time[borough %in% borough_order, .(calls = sum(N), night = sum(N[hour >= 22L | hour < 6L])), 
-        by = .(borough, month)][order(month)]
-    by_borough[, `:=`(rate = calls/month_days[month], night_share = night/calls)]
-    borough_shift <- by_borough[month %in% 8:9, .(share_change = diff(night_share)), by = borough]
-    pair <- overall[month %in% 8:9]
-    gain <- diff(pair$rate)
-    contributions <- by_type[month %in% 8:9][order(month), .(change = diff(rate)), by = type][order(-change)]
-    stopifnot(isTRUE(all.equal(sum(contributions$change), gain)))
-    list(by_type = by_type, overall = overall, pair = pair, gain = gain, by_borough = by_borough, borough_shift = borough_shift, 
-        residential_share = contributions[type == "Residential", change]/gain)
+  # All counts and percentages come from the same R coverage table as the curve.
+  ordered <- coverage[order(budget, match(borough, borough_order))]
+  by_budget <- split(ordered, ordered$budget)
+  rows <- lapply(by_budget, function(s) list(shares = s$share, labels = show_pct(s$share),
+    counts = paste(show_n(s$count), "of", show_n(s$eligible), "tracts"),
+    total = show_n(sum(s$count)), title = show_dollar(s$budget[1L])))
+  available <- as.integer(names(rows))
+  # At the lowest or highest selectable budget, use three distinct columns
+  # on the available side of the boundary. Keep the selected column marked.
+  scenarios <- lapply(available, function(budget) {
+    limits <- range(available)
+    if (budget == limits[1L]) return(budget + c(0, 250, 500))
+    if (budget == limits[2L]) return(budget + c(-500, -250, 0))
+    pmin(limits[2L], pmax(limits[1L], budget + c(-250, 0, 250)))
+  })
+  names(scenarios) <- names(rows)
+  first <- scenarios[[as.character(default_budget)]]
+  snapshots <- rows[as.character(first)]
+  n_boroughs <- length(borough_order)
+  z <- vapply(snapshots, function(s) s$shares, numeric(n_boroughs))
+  labels <- vapply(snapshots, function(s) s$labels, character(n_boroughs))
+  hover <- vapply(snapshots, function(s) {
+    paste0(borough_order, " · ", s$title, "<br>", s$labels, "<br>", s$counts)
+  }, character(n_boroughs))
+  coordinates <- which(matrix(TRUE, n_boroughs, length(first)), arr.ind = TRUE)
+  label_cutoff <- .631
+  annotations <- lapply(seq_len(nrow(coordinates)), function(k) list(
+    x = coordinates[k, "col"] - 1L, y = coordinates[k, "row"] - 1L,
+    text = labels[k], showarrow = FALSE, font = list(size = 13, color = if (z[k] >= label_cutoff) "#FFFFFF" else "#000000")
+  ))
+  selected <- match(default_budget, first) - 1L
+  outline <- list(type = "rect", x0 = selected - .48, x1 = selected + .48,
+    y0 = -.48, y1 = n_boroughs - .52, line = list(color = "#173743", width = 2))
+  palette <- list(list(0, "#F1F8F5"), list(.45, "#9DD0C2"), list(.64, "#327E78"), list(1, "#124A51"))
+  figure <- plotly::plot_ly(type = "heatmap", x = 0:2, y = seq_len(n_boroughs) - 1L,
+    z = z, zmin = 0, zmax = 1, colorscale = palette, xgap = 3, ygap = 3,
+    showscale = FALSE, text = hover, hovertemplate = "%{text}<extra></extra>")
+  figure <- finish(figure, "a-budget-matrix", "", "", left = 102, bottom = 42,
+    x_options = list(range = c(-.5, 2.5), tickvals = 0:2, showgrid = FALSE, fixedrange = TRUE,
+      ticktext = vapply(snapshots, function(s) s$title, character(1L))),
+    y_options = list(range = c(n_boroughs - .5, -.5), tickvals = seq_len(n_boroughs) - 1L,
+      ticktext = borough_order, showgrid = FALSE, fixedrange = TRUE),
+    annotations = annotations, shapes = list(outline))
+  htmlwidgets::onRender(figure, paste(readLines("budget.js", warn = FALSE), collapse = "\n"),
+    list(rows = rows, scenarios = scenarios, boroughs = borough_order, markerTrace = marker_trace,
+      labelCutoff = label_cutoff))
 }
 
-noise_profile_data <- function(time, tr) {
-    observations <- time[borough %in% borough_order]
-    exposure <- calendar[, .N, by = month][order(month)]$N
-    weekend_days <- calendar[weekday >= 6L, .N]
-    weekday_days <- calendar[weekday < 6L, .N]
-    population <- tr[, .(residents = sum(population, na.rm = TRUE)), by = borough]
-    summary <- observations[, .(calls = sum(N), night = sum(N[hour >= 22L | hour < 6L]), day = sum(N[hour >= 6L & 
-        hour < 22L]), weekend = sum(N[weekday >= 6L]), weekday = sum(N[weekday < 6L])), by = .(borough, type)]
-    months <- observations[, .(calls = sum(N)), by = .(borough, type, month)]
-    months <- months[CJ(borough = borough_order, type = noise_types, month = 1:12), on = .(borough, type, month)]
-    months[is.na(calls), `:=`(calls, 0)]
-    months[, `:=`(daily, calls/exposure[month])]
-    variation <- months[, .(monthly_cv = sd(daily)/mean(daily)), by = .(borough, type)]
-    summary <- merge(merge(summary, population, by = "borough"), variation, by = c("borough", "type"))
-    summary[, `:=`(annual_rate = calls/residents * 1000, night_multiplier = (night/8)/(day/16), weekend_multiplier = (weekend/weekend_days)/(weekday/weekday_days), 
-        color_id = match(type, noise_types) - 1L)]
-    setorder(summary, color_id, borough)
-    stopifnot(nrow(summary) == 25L, !anyDuplicated(summary[, .(borough, type)]), all(is.finite(as.matrix(summary[, 
-        .(annual_rate, night_multiplier, weekend_multiplier, monthly_cv)]))))
-    summary
-}
-
-noise_bubble_labels <- function(profiles) {
-    specs <- list(list(borough = "Bronx", type = "Residential", label = "Bronx · Residential", ax = 22, ay = 38), 
-        list(borough = "Queens", type = "Commercial", label = "Queens · Commercial", ax = -12, ay = 30), list(borough = "Staten Island", 
-            type = "Commercial", label = "Staten I. · Commercial", ax = -38, ay = -15), list(borough = "Manhattan", 
-            type = "Other noise", label = "Manhattan · Other noise", ax = 42, ay = 35))
-    Filter(Negate(is.null), lapply(specs, function(spec) {
-        row <- profiles[borough == spec$borough & type == spec$type]
-        if (!nrow(row)) 
-            return(NULL)
-        list(x = row$night_multiplier, y = row$weekend_multiplier, text = spec$label, showarrow = TRUE, ax = spec$ax, 
-            ay = spec$ay, arrowhead = 0, arrowwidth = 1, arrowcolor = noise_colors[[spec$type]], font = list(size = 10, 
-                color = noise_colors[[spec$type]]), bgcolor = "rgba(255,255,255,0.88)", borderpad = 2)
-    }))
-}
-
-noise_hotspot_summary <- function(tr) {
-    monthly <- fread("data/noise-tract-month-type.csv", colClasses = c(GEOID = "character"))
-    record_audit <- fread("data/noise-hotspot-record-audit.csv")
-    scenarios <- list(`All records` = monthly, `Exclude tract 042000` = monthly[is.na(GEOID) | GEOID != "36005042000"])
-    days <- tabulate(calendar$month)
-    summary <- rbindlist(lapply(scenarios, function(x) {
-        m <- x[, .(calls = sum(calls), night = sum(night)), by = month][order(month)]
-        m[, `:=`(daily = calls/days[month], night_daily = night/days[month], share = night/calls)]
-        p <- m[month %in% 8:9]
-        residential <- x[month %in% 8:9 & type == "Residential", .(daily = sum(calls)/days[month[1]]), by = month][order(month)]
-        data.table(peak = month.name[m[which.max(daily), month]], increase = diff(p$daily), residential_share = diff(residential$daily)/diff(p$daily), 
-            aug_night = p$night_daily[1], sep_night = p$night_daily[2], aug_share = p$share[1], sep_share = p$share[2])
-    }), idcol = "sample")
-    excluded_curve <- scenarios[[2]][, .(calls = sum(calls), night = sum(night)), by = month][order(month)]
-    excluded_curve[, `:=`(rate = calls/days[month], night_per_day = night/days[month], night_share = night/calls)]
-    excluded_residential <- scenarios[[2]][type == "Residential", .(calls = sum(calls)), by = month][order(month)]
-    excluded_residential[, `:=`(rate, calls/days[month])]
-    excluded_borough <- scenarios[[2]][borough %in% borough_order, .(calls = sum(calls), night = sum(night)), by = .(borough, 
-        month)][order(borough, month)]
-    excluded_borough[, `:=`(night_share = night/calls, night_per_day = night/days[month])]
-    eligible <- tr[is.finite(night_rate)]
-    hotspot <- eligible[GEOID == "36005042000"]
-    bronx <- eligible[borough == "Bronx"]
-    boro_table <- rbindlist(lapply(c(FALSE, TRUE), function(exclude) {
-        x <- bronx[!exclude | GEOID != "36005042000"]
-        data.table(sample = if (exclude) 
-            "Exclude tract 042000"
-        else "All eligible Bronx tracts", tracts = nrow(x), reports = sum(x$night_count), residents = sum(x$population), 
-            rate = 1000 * sum(x$night_count)/sum(x$population), median = median(x$night_rate))
-    }))
-    ratios <- rbindlist(lapply(scenarios, function(x) {
-        x[borough == "Bronx", .(night = sum(night), day = sum(calls - night)), by = type][, `:=`(ratio, 2 * night/day)]
-    }), idcol = "sample")
-    ratio_comparison <- dcast(ratios, type ~ sample, value.var = "ratio")
-    list(monthly = summary, excluded_curve = excluded_curve, excluded_residential = excluded_residential, excluded_borough = excluded_borough, 
-        bronx = boro_table, ratios = ratio_comparison, hotspot = hotspot, record_audit = record_audit, bronx_share = hotspot$night_count/sum(bronx$night_count), 
-        coordinate_share = record_audit[metric == "largest_coordinate_count", value]/record_audit[metric == "all_reports", 
-            value])
-}
-
-pair_gaps <- function(d, threshold = 100) {
-    p <- copy(d$profile)[!is_top_coded(rent) & !is.na(rent) & !is.na(night_rate) & !is.na(nypd_rate) & !is.na(station_m), 
-        .(GEOID, borough, label, rent, night_rate, nypd_rate, station_m)]
-    left <- copy(p)
-    right <- copy(p)
-    setnames(left, c("GEOID", "label", "rent", "night_rate", "nypd_rate", "station_m"), c("a", "a_label", "a_rent", 
-        "a_night", "a_nypd", "a_station"))
-    setnames(right, c("GEOID", "label", "rent", "night_rate", "nypd_rate", "station_m"), c("b", "b_label", "b_rent", 
-        "b_night", "b_nypd", "b_station"))
-    pairs <- merge(left, right, by = "borough", allow.cartesian = TRUE)
-    pairs <- pairs[a < b]
-    pairs[, `:=`(rent_gap, abs(a_rent - b_rent))]
-    pairs <- pairs[rent_gap <= threshold]
-    pairs[, `:=`(night_gap = abs(a_night - b_night), nypd_gap = abs(a_nypd - b_nypd), station_gap = abs(a_station - 
-        b_station))]
-    pairs[]
-}
-
-ordinal <- function(x) {
-    x <- as.integer(round(x))
-    suffix <- if (x%%100 %in% 11:13) 
-        "th"
-    else c("th", "st", "nd", "rd")[x%%10 + 1]
-    paste0(x, suffix)
-}
-
-ecdf_points <- function(x, n = 180) {
-    probs <- seq(0.01, 0.99, length.out = n)
-    data.table(x = as.numeric(quantile(x, probs, type = 1)), y = probs)
-}
-
-pair_thresholds <- function(d, thresholds = c(50, 100, 150)) {
-    rbindlist(lapply(thresholds, function(t) {
-        p <- pair_gaps(d, t)
-        data.table(threshold = t, pairs = nrow(p), night_median = median(p$night_gap), night_p75 = as.numeric(quantile(p$night_gap, 
-            0.75)), night_p90 = as.numeric(quantile(p$night_gap, 0.9)), nypd_median = median(p$nypd_gap), station_median = median(p$station_gap))
-    }))
-}
-
-pick_example <- function(p, target_quantile = 0.9) {
-    target <- as.numeric(quantile(p$night_gap, target_quantile))
-    band <- as.numeric(quantile(p$station_gap, c(0.25, 0.75)))
-    cand <- p[rent_gap <= 50 & station_gap >= band[1] & station_gap <= band[2] & pmin(a_rent, b_rent) >= 1200 & 
-        pmax(a_rent, b_rent) <= 2600]
-    cand[order(abs(night_gap - target), a, b)][1]
-}
-
-pair_summary <- function(d) {
-    p <- pair_gaps(d, 100)
-    bands <- pair_thresholds(d)
-    example <- pick_example(p)
-    pct <- function(v, x) 100 * mean(v <= x)
-    ex_rows <- d$profile[match(c(example$a, example$b), GEOID)]
-    hour <- d$tract_hour[GEOID %in% ex_rows$GEOID]
-    hour <- hour[CJ(GEOID = ex_rows$GEOID, hour = 0:23), on = .(GEOID, hour)]
-    hour[is.na(N), `:=`(N, 0L)]
-    hour[, `:=`(rate, 1000 * N/ex_rows$population[match(GEOID, ex_rows$GEOID)])]
-    wide <- dcast(hour, hour ~ GEOID, value.var = "rate")
-    gap <- abs(wide[[2]] - wide[[3]])
-    night_hours <- c(22L, 23L, 0:5)
-    sweep <- data.table::rbindlist(lapply(seq(25, 250, by = 25), function(w) {
-        q <- pair_gaps(d, w)$night_gap
-        data.table::data.table(window = w, pairs = length(q), median = median(q), p75 = as.numeric(quantile(q, 
-            0.75)), p90 = as.numeric(quantile(q, 0.9)))
-    }))
-    list(sweep = sweep, pairs = p, thresholds = bands, example = example, example_rows = ex_rows, n_pairs = nrow(p), 
-        tracts = uniqueN(c(p$a, p$b)), night_median = median(p$night_gap), night_p90 = as.numeric(quantile(p$night_gap, 
-            0.9)), share_large = mean(p$night_gap >= 50), share_25 = mean(p$night_gap >= 25), nypd_median = median(p$nypd_gap), 
-        station_median = median(p$station_gap), gap_reach = c(night = as.numeric(quantile(p$night_gap, 0.9))/median(p$night_gap), 
-            nypd = as.numeric(quantile(p$nypd_gap, 0.9))/median(p$nypd_gap), rail = as.numeric(quantile(p$station_gap, 
-                0.9))/median(p$station_gap)), station_1km = mean(p$station_gap >= 1000), share_station_500 = mean(p$station_gap >= 
-            500), max_pairs_tract = max(table(c(p$a, p$b))), example_night_pct = pct(p$night_gap, example$night_gap), 
-        example_nypd_pct = pct(p$nypd_gap, example$nypd_gap), example_station_pct = pct(p$station_gap, example$station_gap), 
-        example_hour = data.table(hour = wide$hour, gap = gap), night_share_of_gap = sum(gap[wide$hour %in% night_hours])/sum(gap))
-}
-
-d_blue <- "#1B4F72"
-
-d_orange <- "#C0552B"
-
-d_green <- "#1E8449"
-
-d_purple <- "#7D3C98"
-profile_names <- c("Profile 1: Budget Rail-Close", "Profile 2: Quiet Outer-Rail", "Profile 3: Quiet Rail-Access", 
-    "Profile 4: High-Rent Core")
-
-
-nyc <- load_analysis()
-b3 <- noise_monthly_summary(nyc$time)
-b_audit <- noise_hotspot_summary(nyc$tr)
-b_profiles <- noise_profile_data(nyc$time, nyc$tr)
-# B-only shared inputs: prepare once; plot construction remains in each chart block.
-b_weekly <- period_data(nyc, "All types")
-b_weekday_counts <- calendar[, .N, by = weekday][match(1:7, weekday), N]
-b_tracts <- nyc$tr[is.finite(night_rate)]
-b_tracts[, borough_share := night_count / sum(night_count), by = borough]
+nyc$burden <- local({
+  tr <- nyc$tr
+  # Both ranks use the same sample and ordering, and retain the original rates.
+  burden <- tr[!is.na(rent) & computable >= 50 & !is.na(burden_rate)]
+  burden[, rank_gap := pct_rank(burden_rate) - pct_rank(rent)]
+  burden
+})
 housing <- housing_data(nyc$tr)
 housing_author <- "王韬涵 / 2430026200"
-dp <- pair_summary(nyc)
-knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
-qa_noise <- nyc$audit[source == "311 noise"]
-qa_nypd <- nyc$audit[source == "NYPD"]
 rent_mid <- median(nyc$tr$rent, na.rm = TRUE)
-num_profiles <- nrow(nyc$profile)
-ex <- nyc$examples
-quad_n <- nyc$profile[quad == quad_labels[4], .N]
-boro_rent <- nyc$tr[!is.na(rent), .(median_rent = median(as.numeric(rent))), by = borough][order(-median_rent)]
 ```
-
-Wang Taohan · 2430026200 {#housing data-orientation=rows}
-==========================================
 
 Row
 ------------------------------------------
@@ -601,7 +543,7 @@ rent_map <- geo_map(d, "a-rent-map", setNames(t$rent, t$GEOID), "Monthly gross r
 
 rent_map <- housing_borough_labels(rent_map)
 
-rent_map <- htmlwidgets::onRender(rent_map, paste(readLines("module_A/tract-link.js", warn = FALSE), collapse = "\n"), 
+rent_map <- htmlwidgets::onRender(rent_map, paste(readLines("tract-link.js", warn = FALSE), collapse = "\n"), 
     list(ids = d$shapes$geoid))
 
 rent_map
@@ -909,6 +851,148 @@ composition
 
 Wang Tenghan · 2430026201 {#noise data-orientation=rows}
 ==========================================
+
+```{r b-prepare, include=FALSE}
+# B | Wang Tenghan | 2430026201
+noise_types <- c("Residential", "Street/sidewalk", "Commercial", "Vehicle", "Other noise")
+noise_colors <- setNames(c("#284B75", "#2E8079", "#9E5D46", "#8673A8", "#A78035"), noise_types)
+weekdays_short <- c("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+calendar <- data.table(date = seq(as.Date("2024-01-01"), as.Date("2024-12-31"), by = "day"))
+calendar[, month := as.integer(format(date, "%m"))]
+calendar[, weekday := (as.POSIXlt(date)$wday + 6L) %% 7L + 1L]
+
+period_data <- function(d, selected) {
+  clock <- d$time[borough == "All NYC" & (selected == "All types" | type == selected)]
+  matrix_points <- clock[, .(calls = sum(N)), by = .(weekday, hour)]
+  matrix_points <- matrix_points[CJ(weekday = 1:7, hour = 0:23), on = .(weekday, hour)]
+  matrix_points[is.na(calls), calls := 0L]
+  exposure <- calendar[, .(days = .N), by = weekday][order(weekday)]
+  matrix_points[, rate := calls / exposure$days[weekday]]
+  matrix_points
+}
+
+noise_monthly_summary <- function(time) {
+  by_type <- time[borough == "All NYC",
+    .(calls = sum(N), night = sum(N[hour >= 22L | hour < 6L])), by = .(month, type)]
+  month_days <- tabulate(calendar$month)
+  by_type[, rate := calls / month_days[month]]
+  overall <- by_type[, .(calls = sum(calls), night = sum(night), rate = sum(rate)), by = month][order(month)]
+  overall[, `:=`(night_share = night / calls, night_per_day = night / month_days[month])]
+  by_borough <- time[borough %in% borough_order,
+    .(calls = sum(N), night = sum(N[hour >= 22L | hour < 6L])), by = .(borough, month)][order(month)]
+  by_borough[, `:=`(rate = calls / month_days[month], night_share = night / calls)]
+  borough_shift <- by_borough[month %in% 8:9, .(share_change = diff(night_share)), by = borough]
+
+  # Month-over-month changes are additive on the daily-rate scale.
+  pair <- overall[month %in% 8:9]
+  gain <- diff(pair$rate)
+  contributions <- by_type[month %in% 8:9][order(month),
+    .(change = diff(rate)), by = type][order(-change)]
+  stopifnot(isTRUE(all.equal(sum(contributions$change), gain)))
+  list(by_type = by_type, overall = overall, pair = pair, gain = gain,
+       by_borough = by_borough, borough_shift = borough_shift,
+       residential_share = contributions[type == "Residential", change] / gain)
+}
+
+noise_profile_data <- function(time, tr) {
+  # One observation is a borough x noise-type pair; never sum All NYC twice.
+  observations <- time[borough %in% borough_order]
+  exposure <- calendar[, .N, by = month][order(month)]$N
+  weekend_days <- calendar[weekday >= 6L, .N]
+  weekday_days <- calendar[weekday < 6L, .N]
+  population <- tr[, .(residents = sum(population, na.rm = TRUE)), by = borough]
+  summary <- observations[, .(calls = sum(N),
+    night = sum(N[hour >= 22L | hour < 6L]),
+    day = sum(N[hour >= 6L & hour < 22L]),
+    weekend = sum(N[weekday >= 6L]), weekday = sum(N[weekday < 6L])),
+    by = .(borough, type)]
+  months <- observations[, .(calls = sum(N)), by = .(borough, type, month)]
+  months <- months[CJ(borough = borough_order, type = noise_types, month = 1:12),
+                   on = .(borough, type, month)]
+  months[is.na(calls), calls := 0]
+  months[, daily := calls / exposure[month]]
+  variation <- months[, .(monthly_cv = sd(daily) / mean(daily)), by = .(borough, type)]
+  summary <- merge(merge(summary, population, by = "borough"), variation, by = c("borough", "type"))
+  summary[, `:=`(annual_rate = calls / residents * 1000,
+    night_multiplier = (night / 8) / (day / 16),
+    weekend_multiplier = (weekend / weekend_days) / (weekday / weekday_days),
+    color_id = match(type, noise_types) - 1L)]
+  setorder(summary, color_id, borough)
+  stopifnot(nrow(summary) == 25L, !anyDuplicated(summary[, .(borough, type)]),
+    all(is.finite(as.matrix(summary[, .(annual_rate, night_multiplier, weekend_multiplier, monthly_cv)]))))
+  summary
+}
+
+noise_bubble_labels <- function(profiles) {
+  # Representative examples, not a ranking of the 25 groups.
+  specs <- list(
+    list(borough = "Bronx", type = "Residential", label = "Bronx · Residential", ax = 22, ay = 38),
+    list(borough = "Queens", type = "Commercial", label = "Queens · Commercial", ax = -12, ay = 30),
+    list(borough = "Staten Island", type = "Commercial", label = "Staten I. · Commercial", ax = -38, ay = -15),
+    list(borough = "Manhattan", type = "Other noise", label = "Manhattan · Other noise", ax = 42, ay = 35))
+  Filter(Negate(is.null), lapply(specs, function(spec) {
+    row <- profiles[borough == spec$borough & type == spec$type]
+    if (!nrow(row)) return(NULL)
+    list(x = row$night_multiplier, y = row$weekend_multiplier, text = spec$label,
+      showarrow = TRUE, ax = spec$ax, ay = spec$ay, arrowhead = 0, arrowwidth = 1,
+      arrowcolor = noise_colors[[spec$type]], font = list(size = 10, color = noise_colors[[spec$type]]),
+      bgcolor = "rgba(255,255,255,0.88)", borderpad = 2)
+  }))
+}
+
+noise_hotspot_summary <- function(tr) {
+  monthly <- fread('data/noise-tract-month-type.csv',colClasses=c(GEOID='character'))
+  record_audit <- fread('data/noise-hotspot-record-audit.csv')
+  scenarios <- list('All records' = monthly,
+                    'Exclude tract 042000' = monthly[is.na(GEOID) | GEOID != '36005042000'])
+  days <- tabulate(calendar$month)
+  summary <- rbindlist(lapply(scenarios,function(x) {
+    m <- x[,.(calls=sum(calls),night=sum(night)),by=month][order(month)]
+    m[,`:=`(daily=calls/days[month],night_daily=night/days[month],share=night/calls)]
+    p <- m[month%in%8:9]
+    residential <- x[month%in%8:9 & type=='Residential',.(daily=sum(calls)/days[month[1]]),by=month][order(month)]
+    data.table(peak=month.name[m[which.max(daily),month]],increase=diff(p$daily),
+      residential_share=diff(residential$daily)/diff(p$daily),
+      aug_night=p$night_daily[1],sep_night=p$night_daily[2],aug_share=p$share[1],sep_share=p$share[2])
+  }),idcol='sample')
+  excluded_curve <- scenarios[[2]][, .(calls = sum(calls), night = sum(night)), by = month][order(month)]
+  excluded_curve[, `:=`(rate = calls / days[month], night_per_day = night / days[month],
+                        night_share = night / calls)]
+  excluded_residential <- scenarios[[2]][type == "Residential", .(calls = sum(calls)), by = month][order(month)]
+  excluded_residential[, rate := calls / days[month]]
+  excluded_borough <- scenarios[[2]][borough %in% borough_order,
+    .(calls = sum(calls), night = sum(night)), by = .(borough, month)][order(borough, month)]
+  excluded_borough[, `:=`(night_share = night / calls, night_per_day = night / days[month])]
+  eligible <- tr[is.finite(night_rate)]
+  hotspot <- eligible[GEOID=='36005042000']
+  bronx <- eligible[borough=='Bronx']
+  boro_table <- rbindlist(lapply(c(FALSE,TRUE),function(exclude) {
+    x <- bronx[!exclude | GEOID!='36005042000']
+    data.table(sample=if(exclude)'Exclude tract 042000' else 'All eligible Bronx tracts',tracts=nrow(x),
+      reports=sum(x$night_count),residents=sum(x$population),
+      rate=1000*sum(x$night_count)/sum(x$population),median=median(x$night_rate))
+  }))
+  ratios <- rbindlist(lapply(scenarios,function(x) {
+    x[borough=='Bronx',.(night=sum(night),day=sum(calls-night)),by=type][,ratio:=2*night/day]
+  }),idcol='sample')
+  ratio_comparison <- dcast(ratios,type~sample,value.var='ratio')
+  list(monthly=summary,excluded_curve=excluded_curve,excluded_residential=excluded_residential,
+       excluded_borough=excluded_borough,bronx=boro_table,ratios=ratio_comparison,hotspot=hotspot,record_audit=record_audit,
+       bronx_share=hotspot$night_count/sum(bronx$night_count),
+       coordinate_share=record_audit[metric=='largest_coordinate_count',value]/record_audit[metric=='all_reports',value])
+}
+
+nyc$time <- fread("data/noise-time.csv")
+nyc$source_months <- fread("data/source-months.csv")
+b3 <- noise_monthly_summary(nyc$time)
+b_audit <- noise_hotspot_summary(nyc$tr)
+b_profiles <- noise_profile_data(nyc$time, nyc$tr)
+b_weekly <- period_data(nyc, "All types")
+b_weekday_counts <- calendar[, .N, by = weekday][match(1:7, weekday), N]
+b_tracts <- nyc$tr[is.finite(night_rate)]
+b_tracts[, borough_share := night_count / sum(night_count), by = borough]
+qa_noise <- nyc$audit[source == "311 noise"]
+```
 
 Row
 ------------------------------------------
@@ -1304,8 +1388,6 @@ Row
 ::: {.nyc-viz}
 
 ```{r b3-borough-dumbbell}
-# This comparison uses all noise categories and the same borough assignment as B3.
-# Counts with no tract match stay included when their borough is known.
 b_borough_comparison <- local({
   records <- fread("data/noise-tract-month-type.csv", colClasses = c(GEOID = "character"))
   records <- records[month %in% c(8L, 9L) & borough %in% borough_order]
@@ -1370,7 +1452,6 @@ b_borough_comparison <- local({
   list(full = make_state(FALSE), excluded = make_state(TRUE))
 })
 
-# One linked two-panel figure. Axis ranges remain identical across scenarios.
 local({
   state <- b_borough_comparison$full
   fig <- plotly::plot_ly()
@@ -1403,6 +1484,13 @@ local({
 
 Zhang Jingchen · 2430026269 {#safety data-orientation=rows}
 ==========================================
+
+```{r c-prepare, include=FALSE}
+# C | Zhang Jingchen | 2430026269
+nyc$law <- fread("data/nypd-law.csv")
+nyc$stations <- fread("data/stations.csv")
+qa_nypd <- nyc$audit[source == "NYPD"]
+```
 
 Row
 ------------------------------------------
@@ -1685,6 +1773,144 @@ groups
 
 Wen Wing Hang · 2430026216 {#tradeoffs data-orientation=rows}
 ==========================================
+
+```{r d-prepare, include=FALSE}
+# D | Wen Wing Hang | 2430026216
+quad_labels <- c("Lower rent / fewer reports", "Lower rent / more reports",
+                 "Higher rent / fewer reports", "Higher rent / more reports")
+quad_colors <- setNames(c("#558997", "#A4834B", "#507A5A", "#AD594A"), quad_labels)
+
+pair_gaps <- function(d, threshold = 100) {
+  # Enumerate unordered tract pairs inside one borough and keep the ones whose
+  # rents are within `threshold` dollars. Top-coded rents ($3,500+) are removed
+  # because their true gap is unknown.
+  p <- copy(d$profile)[!is_top_coded(rent) & !is.na(rent) & !is.na(night_rate) &
+                         !is.na(nypd_rate) & !is.na(station_m),
+                       .(GEOID, borough, label, rent, night_rate, nypd_rate, station_m)]
+  left <- copy(p)
+  right <- copy(p)
+  setnames(left, c("GEOID", "label", "rent", "night_rate", "nypd_rate", "station_m"),
+                 c("a", "a_label", "a_rent", "a_night", "a_nypd", "a_station"))
+  setnames(right, c("GEOID", "label", "rent", "night_rate", "nypd_rate", "station_m"),
+                  c("b", "b_label", "b_rent", "b_night", "b_nypd", "b_station"))
+  pairs <- merge(left, right, by = "borough", allow.cartesian = TRUE)
+  # One row per unordered pair: keep only a < b so each pair appears once.
+  pairs <- pairs[a < b]
+  pairs[, rent_gap := abs(a_rent - b_rent)]
+  pairs <- pairs[rent_gap <= threshold]
+  pairs[, `:=`(night_gap = abs(a_night - b_night),
+               nypd_gap = abs(a_nypd - b_nypd),
+               station_gap = abs(a_station - b_station))]
+  pairs[]
+}
+
+ordinal <- function(x) {
+  x <- as.integer(round(x))
+  suffix <- if (x %% 100 %in% 11:13) "th" else c("th", "st", "nd", "rd")[x %% 10 + 1]
+  paste0(x, suffix)
+}
+
+ecdf_points <- function(x, n = 180) {
+  # A compact empirical CDF on a quantile grid keeps the self-contained HTML small.
+  probs <- seq(0.01, 0.99, length.out = n)
+  data.table(x = as.numeric(quantile(x, probs, type = 1)), y = probs)
+}
+
+pair_thresholds <- function(d, thresholds = c(50, 100, 150)) {
+  rbindlist(lapply(thresholds, function(t) {
+    p <- pair_gaps(d, t)
+    data.table(threshold = t, pairs = nrow(p),
+               night_median = median(p$night_gap),
+               night_p75 = as.numeric(quantile(p$night_gap, .75)),
+               night_p90 = as.numeric(quantile(p$night_gap, .9)),
+               nypd_median = median(p$nypd_gap),
+               station_median = median(p$station_gap))
+  }))
+}
+
+pick_example <- function(p, target_quantile = .9) {
+  # Representative, not extreme: the pair whose night-report gap sits closest to
+  # the 90th percentile, with a rail-distance gap inside the middle half and both
+  # rents in the ordinary range.
+  target <- as.numeric(quantile(p$night_gap, target_quantile))
+  band <- as.numeric(quantile(p$station_gap, c(.25, .75)))
+  cand <- p[rent_gap <= 50 & station_gap >= band[1] & station_gap <= band[2] &
+            pmin(a_rent, b_rent) >= 1200 & pmax(a_rent, b_rent) <= 2600]
+  cand[order(abs(night_gap - target), a, b)][1]
+}
+
+pair_summary <- function(d) {
+  p <- pair_gaps(d, 100)
+  bands <- pair_thresholds(d)
+  example <- pick_example(p)
+  pct <- function(v, x) 100 * mean(v <= x)
+  ex_rows <- d$profile[match(c(example$a, example$b), GEOID)]
+  hour <- d$tract_hour[GEOID %in% ex_rows$GEOID]
+  hour <- hour[CJ(GEOID = ex_rows$GEOID, hour = 0:23), on = .(GEOID, hour)]
+  hour[is.na(N), N := 0L]
+  hour[, rate := 1000 * N / ex_rows$population[match(GEOID, ex_rows$GEOID)]]
+  wide <- dcast(hour, hour ~ GEOID, value.var = "rate")
+  gap <- abs(wide[[2]] - wide[[3]])
+  night_hours <- c(22L, 23L, 0:5)
+  sweep <- data.table::rbindlist(lapply(seq(25, 250, by = 25), function(w) {
+    q <- pair_gaps(d, w)$night_gap
+    data.table::data.table(window = w, pairs = length(q), median = median(q),
+      p75 = as.numeric(quantile(q, .75)), p90 = as.numeric(quantile(q, .9)))
+  }))
+  list(
+    sweep = sweep,
+    pairs = p, thresholds = bands, example = example, example_rows = ex_rows,
+    n_pairs = nrow(p), tracts = uniqueN(c(p$a, p$b)),
+    night_median = median(p$night_gap), night_p90 = as.numeric(quantile(p$night_gap, .9)),
+    share_large = mean(p$night_gap >= 50), share_25 = mean(p$night_gap >= 25),
+    nypd_median = median(p$nypd_gap), station_median = median(p$station_gap),
+    gap_reach = c(night = as.numeric(quantile(p$night_gap, .9)) / median(p$night_gap),
+                  nypd = as.numeric(quantile(p$nypd_gap, .9)) / median(p$nypd_gap),
+                  rail = as.numeric(quantile(p$station_gap, .9)) / median(p$station_gap)),
+    station_1km = mean(p$station_gap >= 1000), share_station_500 = mean(p$station_gap >= 500),
+    max_pairs_tract = max(table(c(p$a, p$b))),
+    example_night_pct = pct(p$night_gap, example$night_gap),
+    example_nypd_pct = pct(p$nypd_gap, example$nypd_gap),
+    example_station_pct = pct(p$station_gap, example$station_gap),
+    example_hour = data.table(hour = wide$hour, gap = gap),
+    night_share_of_gap = sum(gap[wide$hour %in% night_hours]) / sum(gap)
+  )
+}
+
+d_blue <- "#1B4F72"
+
+d_orange <- "#C0552B"
+
+d_green <- "#1E8449"
+
+d_purple <- "#7D3C98"
+
+d_prepared <- local({
+  profile <- copy(nyc$profile)
+  rent_cut <- median(profile$rent)
+  night_cut <- median(profile$night_rate)
+  profile[, quad := quad_labels[1L + as.integer(night_rate >= night_cut) + 2L * as.integer(rent >= rent_cut)]]
+  profile[, high_rent := rent >= quantile(rent, .75)]
+  # Select two upper-quartile tracts in the same borough whose rents are
+  # within USD 100. Maximize separation between the upper/lower night-rate quartiles.
+  high <- profile[high_rent == TRUE & !is_top_coded(rent)]
+  lows <- high[night_rate <= quantile(high$night_rate, .25), .(borough, low = GEOID, low_rent = rent, low_night = night_rate)]
+  highs <- high[night_rate >= quantile(high$night_rate, .75), .(borough, high = GEOID, high_rent = rent, high_night = night_rate)]
+  comparable <- merge(lows, highs, by = "borough", allow.cartesian = TRUE)
+  comparable <- comparable[abs(high_rent - low_rent) <= 100]
+  comparable[, gap := high_night - low_night]
+  exemplar <- comparable[order(-gap, abs(high_rent - low_rent), low, high)][1]
+  examples <- profile[match(c(exemplar$low, exemplar$high), GEOID)]
+  stopifnot(nrow(examples) == 2L, !anyNA(examples$GEOID))
+  list(profile = profile, rent_cut = rent_cut, night_cut = night_cut,
+       examples = examples)
+})
+nyc[names(d_prepared)] <- d_prepared
+nyc$tract_hour <- fread("data/tract-noise-hour.csv", colClasses = list(character = "GEOID"))
+dp <- pair_summary(nyc)
+ex <- nyc$examples
+quad_n <- nyc$profile[quad == quad_labels[4], .N]
+```
 
 Row
 ------------------------------------------
@@ -1987,6 +2213,88 @@ clock
 
 Xu Weiye · 2430026242 {#profiles data-orientation=rows}
 ==========================================
+
+```{r e-prepare, include=FALSE}
+# E | Xu Weiye | 2430026242
+cluster_colors <- c("#2E8079", "#325C87", "#AA673C", "#826699")
+
+sample_masks <- function(profile) {
+  top_coded <- is_top_coded(profile$rent)
+  high_reporting <- profile$night_rate > quantile(profile$night_rate, .99) |
+                    profile$nypd_rate > quantile(profile$nypd_rate, .99)
+  list(
+    "All eligible tracts" = rep(TRUE, nrow(profile)),
+    "Exclude $3,500+ rents" = !top_coded,
+    "Trim the upper tail of both report rates" = !high_reporting,
+    "Apply both exclusions" = !top_coded & !high_reporting
+  )
+}
+
+fit_profile_groups <- function(z, k) {
+  set.seed(4073)
+  kmeans(z, centers = k, nstart = 25L, iter.max = 100L)
+}
+
+adjusted_rand <- function(reference, refit) {
+  # Compare co-membership pairs while correcting for agreement expected by chance.
+  counts <- table(reference, refit)
+  pairs <- function(n) sum(n * (n - 1) / 2)
+  expected <- pairs(rowSums(counts)) * pairs(colSums(counts)) / pairs(sum(counts))
+  (pairs(counts) - expected) /
+    ((pairs(rowSums(counts)) + pairs(colSums(counts))) / 2 - expected)
+}
+
+profile_names <- c("Profile 1: Budget Rail-Close", "Profile 2: Quiet Outer-Rail", "Profile 3: Quiet Rail-Access", 
+    "Profile 4: High-Rent Core")
+
+e_prepared <- local({
+  profile <- copy(nyc$profile)
+  favorable <- c("Lower rent", "Fewer night reports", "Fewer NYPD reports", "Closer rail")
+  profile[, `:=`(cost = pct_rank(-rent), quiet = pct_rank(-night_rate),
+                  reports = pct_rank(-nypd_rate), rail = pct_rank(-station_m))]
+  profile[, burden_good := NA_real_]
+  profile[!is.na(burden_rate) & computable >= 50, burden_good := pct_rank(-burden_rate)]
+  # Cluster on separate source measures. Log-transform long-tailed spatial
+  # rates and rail distance before applying a common standard deviation scale.
+  feature <- with(profile, cbind(pmin(rent, 3500), log1p(night_rate), log1p(nypd_rate), log1p(station_m), log1p(density)))
+  colnames(feature) <- c("Gross rent", "Night reports", "NYPD reports", "Rail distance", "Population density")
+  z <- scale(feature)
+  fit <- fit_profile_groups(z, 4L)
+  # Label groups in order of mean rent for deterministic display.
+  labels <- order(fit$centers[, 1L])
+  ordered_cluster <- match(fit$cluster, labels)
+  pca <- prcomp(z, center = FALSE, scale. = FALSE)
+  distances <- dist(z)
+  silhouette <- cluster::silhouette(ordered_cluster, distances)
+  candidate_k <- 2:5
+  model_check <- data.table(k = candidate_k, mean_width = vapply(candidate_k, function(k) {
+    if (k == 4L) return(mean(silhouette[, "sil_width"]))
+    groups <- fit_profile_groups(z, k)$cluster
+    mean(cluster::silhouette(groups, distances)[, "sil_width"])
+  }, numeric(1)))
+  samples <- sample_masks(profile)
+  tradeoff_check <- rbindlist(lapply(samples, function(keep) {
+    s <- profile[keep]
+    data.table(tracts = nrow(s),
+      correlation = cor(s$rent, s$night_rate, method = "spearman"),
+      high_high = mean(s$rent >= median(s$rent) & s$night_rate >= median(s$night_rate)))
+  }), idcol = "sample")
+  stability_check <- rbindlist(lapply(samples[-1], function(keep) {
+    refit <- fit_profile_groups(scale(feature[keep, , drop = FALSE]), 4L)
+    data.table(tracts = sum(keep), agreement = adjusted_rand(fit$cluster[keep], refit$cluster))
+  }), idcol = "sample")
+  profile[, `:=`(cluster = ordered_cluster, PC1 = pca$x[, 1L], PC2 = pca$x[, 2L],
+                  silhouette = silhouette[, "sil_width"])]
+  centers <- fit$centers[labels, , drop = FALSE]
+  scores <- pca$sdev^2 / sum(pca$sdev^2)
+  list(profile = profile, favorable = favorable, centers = centers, scores = scores,
+       tradeoff_check = tradeoff_check, model_check = model_check,
+       stability_check = stability_check)
+})
+nyc[names(e_prepared)] <- e_prepared
+num_profiles <- nrow(nyc$profile)
+boro_rent <- nyc$tr[!is.na(rent), .(median_rent = median(as.numeric(rent))), by = borough][order(-median_rent)]
+```
 
 
 Row
@@ -3021,5 +3329,5 @@ payload <- jsonlite::toJSON(list(noise = hour_data, days = weights, bBoroughComp
                                  links = link_labels, colors = as.list(boro_colors),
                                  boro_med = boro_med_map), auto_unbox = TRUE, digits = 10)
 cat("\n```{=html}\n<script type='application/json' id='nyc-payload'>", payload, "</script>\n<script>\n",
-    paste(readLines("scripts/dashboard.js", warn = FALSE), collapse = "\n"), "\n</script>\n```\n", sep = "")
+    paste(readLines("dashboard.js", warn = FALSE), collapse = "\n"), "\n</script>\n```\n", sep = "")
 ```

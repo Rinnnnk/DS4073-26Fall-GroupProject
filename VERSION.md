@@ -1,3 +1,19 @@
+# Final submission · 2026-12-02
+
+The repository-root Dashboard.Rmd and its runtime/data files now match the final submission package.
+
+- Uses the Lab10 template, with A–E preparation blocks beside their charts.
+- Raw-data preparation is included in the Rmd; rebuild_data defaults to false.
+- Validates PROJ coordinate conversion and searches installed databases when needed.
+- CSS and JS runtime files are alongside the Rmd.
+- Retains the original B interactions, E clustering/PCA/diagnostics, all 38 chart components and the candidate table.
+- Removes integration-process comments while preserving method comments.
+- Validated normal Knit and full raw-data rebuild without manual PROJ overrides: all 39 outputs and interaction payloads match; ten rebuilt processed files are byte-identical; 217 behavioral comparisons pass.
+
+Earlier module/reference files remain in the repository for development history. The authoritative rendering entry point is the root Dashboard.Rmd; the final submission ZIP is distributed separately.
+
+---
+
 # 当前整合版本 v0.4.2
 
 2026-12-01 · 清理B页重复构图。
